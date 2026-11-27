@@ -19,6 +19,7 @@ import { getSearchEngines } from '../adapters/githubSearch';
 import { formatCacheAge, formatVendorInitial } from '../lib/format';
 import { t } from '../lib/i18n';
 import type { AuthProvider, AuthSession, Lang, SearchEngineId } from '../types/radar';
+import type { UpdateCheckResult } from '../lib/updateCheck';
 
 interface TopSearchHeaderProps {
   lang: Lang;
@@ -50,6 +51,12 @@ interface TopSearchHeaderProps {
   calendarOpen: boolean;
   todayClaimCount: number;
   onToggleCalendar: () => void;
+  installedVersion: string;
+  updateInfo: UpdateCheckResult | null;
+  updateChecking: boolean;
+  updateStatusNote: 'latest' | 'found' | 'error' | null;
+  onCheckUpdate: () => void;
+  onOpenUpdateRelease: () => void;
 }
 
 export const TopSearchHeader: React.FC<TopSearchHeaderProps> = ({
@@ -82,6 +89,12 @@ export const TopSearchHeader: React.FC<TopSearchHeaderProps> = ({
   calendarOpen,
   todayClaimCount,
   onToggleCalendar,
+  installedVersion,
+  updateInfo,
+  updateChecking,
+  updateStatusNote,
+  onCheckUpdate,
+  onOpenUpdateRelease,
 }) => {
   const engines = getSearchEngines(lang);
   const [activeDrawer, setActiveDrawer] = useState<'none' | 'token' | 'account'>('none');
@@ -454,6 +467,45 @@ export const TopSearchHeader: React.FC<TopSearchHeaderProps> = ({
               )}
             </>
           )}
+
+          <div
+            className="flex items-center justify-between gap-2 border-t pt-2 text-[10.5px]"
+            style={{ borderColor: 'var(--line)', color: 'var(--muted)' }}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-mono font-semibold" style={{ color: 'var(--ink)' }}>
+                v{installedVersion}
+              </span>
+              {updateInfo?.hasUpdate ? (
+                <button
+                  type="button"
+                  onClick={onOpenUpdateRelease}
+                  className="truncate font-semibold underline cursor-pointer"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  {t(lang, 'updateAvailable')} v{updateInfo.latestVersion}
+                </button>
+              ) : updateStatusNote === 'latest' ? (
+                <span>· {t(lang, 'updateUpToDate')}</span>
+              ) : updateStatusNote === 'error' ? (
+                <span style={{ color: 'var(--warn-fg)' }}>· {t(lang, 'updateCheckFailed')}</span>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              disabled={updateChecking}
+              onClick={onCheckUpdate}
+              className="inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px] font-medium cursor-pointer disabled:opacity-50"
+              style={{
+                background: 'var(--paper)',
+                borderColor: 'var(--line)',
+                color: 'var(--ink)',
+              }}
+            >
+              <RotateCw className={`h-2.5 w-2.5 ${updateChecking ? 'animate-spin' : ''}`} />
+              {updateChecking ? t(lang, 'updateChecking') : t(lang, 'updateCheckBtn')}
+            </button>
+          </div>
         </div>
       )}
 

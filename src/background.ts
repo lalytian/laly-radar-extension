@@ -6,6 +6,7 @@ const CLUES_HEAD_URL = 'https://lalyvip.com/deal/api/deals?sort=newest&limit=1&o
 const SEEN_KEY = 'laly_badge_seen_ids';
 const LATEST_KEY = 'laly_badge_latest_ids';
 const CLUES_HEAD_KEY = 'laly_deals_latest_head_id';
+const CWS_PENDING_UPDATE_KEY = 'laly_cws_pending_update_v1';
 
 function ensureSidePanel(): void {
   try {
@@ -99,6 +100,7 @@ ensureSidePanel();
 
 chrome.runtime.onInstalled.addListener(() => {
   ensureSidePanel();
+  void chrome.storage.local.remove(CWS_PENDING_UPDATE_KEY);
   void ensureAlarm();
   void pollUpdates();
 });
@@ -107,6 +109,13 @@ chrome.runtime.onStartup.addListener(() => {
   ensureSidePanel();
   void ensureAlarm();
   void pollUpdates();
+});
+
+chrome.runtime.onUpdateAvailable?.addListener((details) => {
+  const version = String(details?.version ?? '').trim();
+  if (version) {
+    void chrome.storage.local.set({ [CWS_PENDING_UPDATE_KEY]: version });
+  }
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {

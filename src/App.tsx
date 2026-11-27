@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { ArrowUpCircle, X } from 'lucide-react';
 import {
   buildDealsQuerySignature,
   DEALS_PAGE_SIZE,
@@ -86,6 +86,14 @@ import {
   type ClaimBadgeTarget,
 } from './lib/claims';
 import { normalizeSearch, openExternalUrl } from './lib/format';
+import {
+  checkExtensionUpdate,
+  CWS_PENDING_UPDATE_KEY,
+  dismissUpdateVersion,
+  getDismissedUpdateVersion,
+  getInstalledVersion,
+  type UpdateCheckResult,
+} from './lib/updateCheck';
 import { extractHostname } from './lib/vendorIcons';
 import {
   BLOG_SORT_LABELS,
@@ -198,6 +206,13 @@ export const App: React.FC = () => {
   const [authSession, setAuthSession] = useState<AuthSession | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const installedVersion = useMemo(() => getInstalledVersion(), []);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState('');
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateStatusNote, setUpdateStatusNote] = useState<'latest' | 'found' | 'error' | null>(
+    null
+  );
   const [favorites, setFavorites] = useState<FavoriteItem[]>([]);
   const [favoritesSyncing, setFavoritesSyncing] = useState(false);
   const [navSiteFavIds, setNavSiteFavIds] = useState<string[]>([]);
@@ -262,6 +277,14 @@ export const App: React.FC = () => {
   useEffect(() => {
     clearBadge();
     void purgeLegacyCaches();
+    void Promise.all([getDismissedUpdateVersion(), checkExtensionUpdate({ forceRefresh: false })])
+      .then(([dismissed, info]) => {
+        if (dismissed) setDismissedUpdateVersion(dismissed);
+        if (info) setUpdateInfo(info);
+      })
+      .catch(() => {
+        // Ignore silent update check errors
+      });
     void Promise.all([
       loadUiPrefs(),
       loadRadarApiSettings(),
@@ -666,6 +689,11 @@ export const App: React.FC = () => {
           ? (changes[NAV_FAV_IDS_STORAGE_KEY].newValue as string[]).map(String).filter(Boolean)
           : [];
         setNavSiteFavIds(nextIds);
+      }
+      if (CWS_PENDING_UPDATE_KEY in changes) {
+        void checkExtensionUpdate({ forceRefresh: false }).then((info) => {
+          if (info) setUpdateInfo(info);
+        });
       }
     };
     chrome.storage.onChanged.addListener(onStorageChanged);
@@ -1112,6 +1140,49 @@ export const App: React.FC = () => {
         },
       };
     });
+  };
+
+  const handleManualCheckUpdate = async () => {
+    setUpdateChecking(true);
+    setUpdateStatusNote(null);
+    try {
+      const info = await checkExtensionUpdate({ forceRefresh: true });
+      if (!info) {
+        setUpdateStatusNote('error');
+        return;
+      }
+      setUpdateInfo(info);
+      if (info.hasUpdate) {
+        await dismissUpdateVersion('');
+        setDismissedUpdateVersion('');
+        setUpdateStatusNote('found');
+      } else {
+        setUpdateStatusNote('latest');
+      }
+    } catch {
+      setUpdateStatusNote('error');
+    } finally {
+      setUpdateChecking(false);
+    }
+  };
+
+  const handleApplyOrOpenUpdate = () => {
+    if (!updateInfo) return;
+    if (updateInfo.cwsPendingVersion && typeof chrome !== 'undefined' && chrome.runtime?.reload) {
+      chrome.runtime.reload();
+      return;
+    }
+    openExternalUrl(
+      updateInfo.isCws
+        ? updateInfo.storeUrl
+        : updateInfo.downloadUrl || updateInfo.releaseUrl
+    );
+  };
+
+  const handleDismissUpdate = () => {
+    if (!updateInfo?.latestVersion) return;
+    setDismissedUpdateVersion(updateInfo.latestVersion);
+    void dismissUpdateVersion(updateInfo.latestVersion);
   };
 
   const handleLogin = async (provider: AuthProvider) => {
@@ -2111,7 +2182,70 @@ export const App: React.FC = () => {
           if (searchState) setSearchState(null);
           setCalendarOpen((v) => !v);
         }}
+        installedVersion={installedVersion}
+        updateInfo={updateInfo}
+        updateChecking={updateChecking}
+        updateStatusNote={updateStatusNote}
+        onCheckUpdate={() => void handleManualCheckUpdate()}
+        onOpenUpdateRelease={handleApplyOrOpenUpdate}
       />
+
+      {updateInfo?.hasUpdate && dismissedUpdateVersion !== updateInfo.latestVersion && (
+        <div
+          className="shrink-0 flex items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px]"
+          style={{
+            background: 'var(--soft)',
+            borderColor: 'var(--line)',
+            color: 'var(--accent)',
+          }}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <ArrowUpCircle className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate font-semibold">
+              {t(lang, 'updateAvailable')} v{updateInfo.latestVersion}
+            </span>
+            <span className="shrink-0 text-[10px]" style={{ color: 'var(--muted)' }}>
+              ({t(lang, 'updateCurrentPrefix')} v{updateInfo.currentVersion})
+            </span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={handleApplyOrOpenUpdate}
+              className="rounded px-2 py-0.5 text-[10.5px] font-semibold cursor-pointer"
+              style={{ background: '#285a40', color: '#fffefa' }}
+            >
+              {updateInfo.cwsPendingVersion
+                ? t(lang, 'updateApplyNow')
+                : updateInfo.isCws
+                  ? t(lang, 'updateOpenStore')
+                  : t(lang, 'updateDownloadZip')}
+            </button>
+            <button
+              type="button"
+              onClick={() => openExternalUrl(updateInfo.releaseUrl)}
+              className="rounded border px-1.5 py-0.5 text-[10.5px] cursor-pointer"
+              style={{
+                background: 'var(--paper)',
+                borderColor: 'var(--line)',
+                color: 'var(--ink)',
+              }}
+            >
+              {t(lang, 'updateChangelog')}
+            </button>
+            <button
+              type="button"
+              onClick={handleDismissUpdate}
+              title={t(lang, 'updateDismissTitle')}
+              aria-label={t(lang, 'updateDismissTitle')}
+              className="inline-flex h-5 w-5 items-center justify-center rounded cursor-pointer hover:opacity-75"
+              style={{ color: 'var(--muted)' }}
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <MainTabBar
         lang={lang}

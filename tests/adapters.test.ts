@@ -90,6 +90,15 @@ import {
   refreshAuthSession,
   syncSessionFromWeb,
 } from '../src/lib/auth';
+import {
+  checkExtensionUpdate,
+  compareSemver,
+  dismissUpdateVersion,
+  getDismissedUpdateVersion,
+  normalizeVersion,
+  UPDATE_CACHE_KEY,
+  UPDATE_DISMISSED_KEY,
+} from '../src/lib/updateCheck';
 
 const ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 
@@ -1345,4 +1354,67 @@ describe('AI Reset Radar & Rankings adapters', () => {
     expect(res.externalBoards.some((b) => b.url.includes('vals.ai/benchmarks/vibe-code'))).toBe(true);
     expect(res.externalBoards.every((b) => !b.url.includes('lalyvip.com'))).toBe(true);
   }, 15000);
+});
+
+describe('Extension update notifications', () => {
+  it('parses semver tags accurately', () => {
+    expect(normalizeVersion('v1.0.3')).toBe('1.0.3');
+    expect(compareSemver('1.0.3', '1.0.2')).toBe(1);
+    expect(compareSemver('1.10.0', '1.2.9')).toBe(1);
+    expect(compareSemver('1.0.2', '1.0.2')).toBe(0);
+    expect(compareSemver('1.0.1', '1.0.2')).toBe(-1);
+  });
+
+  it('detects newer GitHub release, caches for 6h, supports dismiss, and fails gracefully on 403', async () => {
+    await storageRemove(UPDATE_CACHE_KEY);
+    await storageRemove(UPDATE_DISMISSED_KEY);
+
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        tag_name: 'v1.0.3',
+        name: 'v1.0.3 — Update Banner',
+        html_url: 'https://github.com/lalytian/laly-radar-extension/releases/tag/v1.0.3',
+        published_at: '2026-11-27T06:00:00Z',
+        assets: [
+          {
+            name: 'laly-radar-extension-v1.0.3.zip',
+            browser_download_url:
+              'https://github.com/lalytian/laly-radar-extension/releases/download/v1.0.3/laly-radar-extension-v1.0.3.zip',
+          },
+        ],
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const info = await checkExtensionUpdate({ forceRefresh: true, currentVersion: '1.0.2' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(info?.hasUpdate).toBe(true);
+      expect(info?.latestVersion).toBe('1.0.3');
+      expect(info?.downloadUrl).toContain('laly-radar-extension-v1.0.3.zip');
+
+      // Within 6h TTL, should read from cache with zero additional fetch calls
+      const cached = await checkExtensionUpdate({ forceRefresh: false, currentVersion: '1.0.2' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(cached?.hasUpdate).toBe(true);
+
+      // Same installed version -> hasUpdate is false
+      const sameVer = await checkExtensionUpdate({ forceRefresh: false, currentVersion: '1.0.3' });
+      expect(sameVer?.hasUpdate).toBe(false);
+
+      await dismissUpdateVersion('1.0.3');
+      expect(await getDismissedUpdateVersion()).toBe('1.0.3');
+
+      // Graceful null when rate-limited (HTTP 403) on forced check with fresh cache cleared
+      await storageRemove(UPDATE_CACHE_KEY);
+      fetchMock.mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({}) });
+      const errRes = await checkExtensionUpdate({ forceRefresh: true, currentVersion: '1.0.2' });
+      expect(errRes).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      await storageRemove(UPDATE_CACHE_KEY);
+      await storageRemove(UPDATE_DISMISSED_KEY);
+    }
+  });
 });
