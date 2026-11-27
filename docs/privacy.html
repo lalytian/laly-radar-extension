@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>隐私政策 · Privacy Policy — Laly快讯雷达站</title>
+  <meta name="description" content="Laly快讯雷达站 (Laly News Radar) Chrome 扩展隐私政策与权限用途说明。" />
+  <style>
+    :root {
+      --bg: #f5f4f0;
+      --paper: #ffffff;
+      --ink: #1e2721;
+      --muted: #5b685e;
+      --line: #dde2db;
+      --accent: #285a40;
+      --soft: #ebf3ee;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #131a16;
+        --paper: #1a231d;
+        --ink: #edf0e9;
+        --muted: #a5b0a6;
+        --line: #364439;
+        --accent: #8fc4a0;
+        --soft: #243229;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.7;
+    }
+    .wrap {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 28px 18px 56px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 24px;
+    }
+    header a {
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 14px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 24px;
+    }
+    .meta {
+      font-size: 13px;
+      color: var(--muted);
+      margin: 0 0 20px;
+    }
+    .card {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+    h2 {
+      margin: 0 0 10px;
+      font-size: 17px;
+      color: var(--accent);
+    }
+    ul {
+      margin: 8px 0 0;
+      padding-left: 20px;
+    }
+    li { margin-bottom: 6px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+      font-size: 13.5px;
+    }
+    th, td {
+      border: 1px solid var(--line);
+      padding: 8px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--soft);
+      color: var(--accent);
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      background: var(--soft);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    .en {
+      color: var(--muted);
+      font-size: 13.5px;
+      margin-top: 8px;
+      border-top: 1px dashed var(--line);
+      padding-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <strong>Laly快讯雷达站 · Laly News Radar</strong>
+      <a href="https://lalyvip.com/">← 返回 Laly 资源门户</a>
+    </header>
+
+    <h1>隐私政策 &amp; 权限说明 / Privacy Policy</h1>
+    <p class="meta">更新日期 / Last Updated: 2026-11-27 · 适用版本：Chrome MV3 扩展 <code>v1.0.0+</code></p>
+
+    <section class="card">
+      <h2>1. 概要 / Overview</h2>
+      <p>
+        <strong>Laly快讯雷达站</strong> 是一款浏览器侧边栏信息聚合插件。所有公共数据浏览、本地便签记录、以及领取打卡日历均支持<strong>免登录在本地完整运行</strong>；登录仅用于用户主动开启跨设备云端同步。
+      </p>
+      <p class="en">
+        <strong>Laly News Radar</strong> is a Chrome MV3 Side Panel extension. All public feed browsing, local notes, and claim calendar features work locally without signing in. Sign-in is strictly optional for cross-device sync.
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>2. 仅保存在本地的数据（不上传服务器）</h2>
+      <ul>
+        <li><strong>本地便签与截图</strong>：「便签」栏目中的 Markdown 文本与粘贴/插入图片仅保存在浏览器本地 <code>chrome.storage.local</code> 与 <code>IndexedDB</code>，<strong>永远不会上传至任何服务器</strong>。</li>
+        <li><strong>界面偏好与缓存</strong>：当前栏目、筛选折叠状态、语言选择及公开列表短时缓存仅存放在本地浏览器中。</li>
+      </ul>
+      <p class="en">
+        Notes and pasted screenshots are stored strictly on your device (<code>chrome.storage.local</code> and <code>IndexedDB</code>) and are never uploaded.
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>3. 主动登录后的账号云同步数据</h2>
+      <p>当您主动点击「登录」并通过 <code>https://lalyvip.com/account</code> 完成 OAuth 2.0 PKCE 授权后，我们会按您的账号 <code>user_id</code> 隔离存储以下必要数据：</p>
+      <ul>
+        <li><strong>账号基础信息</strong>：由 Google / GitHub 授权返回的显示名称、邮箱与头像链接（仅用于登录鉴权与界面展示）。</li>
+        <li><strong>个人收藏与关注</strong>：您主动点击书签或 ★ 收藏的站点、优惠线索、博客文章或 GitHub 仓库键、标题与链接。</li>
+        <li><strong>领取打卡与永久勋章</strong>：您点击外部领取链接或手动打卡的日期（<code>YYYY-MM-DD</code>）、服务标识及永久勋章标记。</li>
+      </ul>
+      <p class="en">
+        When you choose to sign in via OAuth 2.0 PKCE on <code>lalyvip.com</code>, only your profile identity, bookmarked items, and claim calendar/badge records are synced and isolated by account <code>user_id</code>.
+      </p>
+    </section>
+
+    <section class="card">
+      <h2>4. 明确不收集的数据</h2>
+      <ul>
+        <li>不读取、不记录、不上传您在任何第三方网站的浏览历史或页面内容。</li>
+        <li>不含任何第三方广告、埋点统计（Analytics）或数据售卖行为。</li>
+        <li>不使用远程动态执行代码（零 <code>eval</code> / <code>new Function</code>）。</li>
+      </ul>
+    </section>
+
+    <section class="card">
+      <h2>5. 扩展权限用途清单 / Permissions</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>权限 / Permission</th>
+            <th>用途说明 / Purpose</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>sidePanel</code></td>
+            <td>在 Chrome 原生侧边栏渲染插件界面，并响应点击工具栏图标打开。</td>
+          </tr>
+          <tr>
+            <td><code>storage</code></td>
+            <td>保存用户偏好、公开数据源缓存、离线收藏、本地便签与领取日历数据。</td>
+          </tr>
+          <tr>
+            <td><code>alarms</code></td>
+            <td>后台每 5 分钟检查一次公开必抢线索列表，仅用于更新图标上的 <code>+N</code> 新消息角标。</td>
+          </tr>
+          <tr>
+            <td><code>identity</code></td>
+            <td>调用 Chrome 原生 <code>launchWebAuthFlow</code> 安全完成 <code>lalyvip.com</code> OAuth 2.0 PKCE 登录流程。</td>
+          </tr>
+          <tr>
+            <td><code>host_permissions</code><br /><code>https://lalyvip.com/*</code><br /><code>https://halo.lalyvip.com/*</code></td>
+            <td>仅访问自家门户公开数据 API、博客 API 以及已登录账号的个人收藏/打卡同步接口。</td>
+          </tr>
+          <tr>
+            <td><code>content_scripts</code><br />（仅 <code>lalyvip.com</code> 域）</td>
+            <td>在用户访问自家导航站与账号中心时，双向同步网页端与插件端的登录态及站点收藏。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>6. 数据删除与联系 / Data Deletion &amp; Contact</h2>
+      <p>
+        您随时可以退出登录或卸载本扩展，浏览器本地数据将立即随扩展清除；如需注销或删除云端同步记录，可通过 <a href="https://lalyvip.com/account">https://lalyvip.com/account</a> 或项目 GitHub 仓库 Issue 联系维护者。
+      </p>
+    </section>
+  </div>
+</body>
+</html>
