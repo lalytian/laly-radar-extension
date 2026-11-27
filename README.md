@@ -2,10 +2,40 @@
 
 [![MV3](https://img.shields.io/badge/Chrome-Manifest%20V3-285a40.svg)](./public/manifest.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Release](https://img.shields.io/github/v/release/lalytian/laly-radar-extension?color=285a40)](https://github.com/lalytian/laly-radar-extension/releases/latest)
+
+![Laly快讯雷达站](./docs/screenshots/promo-marquee-1400x560.png)
 
 **Laly快讯雷达站** 是一款基于 React 19 + TypeScript + Tailwind CSS 构建的 Chrome / Chromium Side Panel（侧边栏）扩展，实时聚合 AI 福利线索、订阅额度重置预告、权威第三方模型排行榜、国内外 AI/云服务免费指南、GitHub 开源热点、技术博客、每日领取日历勋章与纯本地图文便签。
 
 > **免登录可用 · 按需云同步**：12 大栏目与本地便签、打卡日历无需登录即可完整使用；可选通过 `lalyvip.com`（Google / GitHub OAuth PKCE）登录，将个人收藏、每日领取记录与永久勋章跨设备云同步。
+
+---
+
+## 界面预览
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/screenshots/01-deals-radar.png" alt="全库福利雷达" /><br />
+      <sub><b>全库福利雷达 · 今日必抢与全库搜索</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/screenshots/02-ai-reset-radar.png" alt="AI 订阅重置雷达" /><br />
+      <sub><b>AI 重置雷达 · 订阅额度重置与预告</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./docs/screenshots/03-third-party-rankings.png" alt="第三方权威榜单" /><br />
+      <sub><b>第三方权威榜单 · Artificial Analysis / LMArena</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./docs/screenshots/04-claims-and-guides.png" alt="领取日历与永久勋章" /><br />
+      <sub><b>AI / 云厂商指南 · 领取日历与永久勋章</b></sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -28,7 +58,7 @@
 > 上架审核通过后补充商店安装链接。
 
 ### 方式 B：从 GitHub Releases 下载安装包
-1. 前往本仓库 **Releases** 页面下载 `laly-radar-extension-v*.zip` 并解压到任意文件夹。
+1. 前往本仓库 [**Releases**](https://github.com/lalytian/laly-radar-extension/releases/latest) 页面下载 `laly-radar-extension-v*.zip` 并解压到任意文件夹。
 2. 打开 Chrome 访问 `chrome://extensions/`，开启右上角 **开发者模式**。
 3. 点击 **加载已解压的扩展程序**，选择解压后的文件夹（内含 `manifest.json`）。
 
