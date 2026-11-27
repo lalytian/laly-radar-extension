@@ -45,12 +45,27 @@ interface SlimDealsPayload {
   has_more?: boolean;
 }
 
+export const DEALS_PAGE_SIZE = 50;
+
 export interface DealsResult {
   cards: RadarCard[];
   categoryChips: FilterChip[];
   totalCount: number;
+  matchedTotal: number;
+  hasMore: boolean;
+  nextOffset: number;
+  querySignature: string;
   fetchedAt: number;
   mustGrab: boolean;
+}
+
+export function buildDealsQuerySignature(
+  opts: { sort?: DealSortMode; category?: string; query?: string } = {}
+): string {
+  const sort = opts.sort ?? 'newest';
+  const cat = opts.category && opts.category !== 'all' ? opts.category.trim() : 'all';
+  const q = (opts.query ?? '').trim().toLowerCase();
+  return `${sort}|${cat}|${q}`;
 }
 
 function trimCacheText(val?: string | null, maxLen = 600): string | undefined {
@@ -255,21 +270,27 @@ function normalizeDealCard(d: RawDeal, subTab: DealsSubTab, lang: Lang): RadarCa
 function buildCategoryChips(
   payload: SlimDealsPayload,
   cards: RadarCard[],
-  lang: Lang
+  lang: Lang,
+  subTab: DealsSubTab,
+  fallbackChips?: FilterChip[]
 ): FilterChip[] {
   const counts: Record<string, number> = {};
+  const byCat = payload.totals?.by_category;
 
-  if (cards.length > 0) {
+  if (subTab === 'clues' && byCat && Object.keys(byCat).length > 0) {
+    for (const [k, v] of Object.entries(byCat)) {
+      if (typeof v === 'number' && v > 0) counts[k] = v;
+    }
+  } else if (subTab === 'clues' && fallbackChips && fallbackChips.length > 0) {
+    return fallbackChips;
+  } else if (cards.length > 0) {
     for (const c of cards) {
       const k = c.filterKeys.category || 'other';
       counts[k] = (counts[k] ?? 0) + 1;
     }
-  } else {
-    const byCat = payload.totals?.by_category;
-    if (byCat) {
-      for (const [k, v] of Object.entries(byCat)) {
-        if (typeof v === 'number' && v > 0) counts[k] = v;
-      }
+  } else if (byCat) {
+    for (const [k, v] of Object.entries(byCat)) {
+      if (typeof v === 'number' && v > 0) counts[k] = v;
     }
   }
 
@@ -325,105 +346,238 @@ export function sortDealCards(cards: RadarCard[], sortMode: DealSortMode): Radar
   });
 }
 
+function mapSortToServerParam(sort: DealSortMode): string {
+  if (sort === 'score') return 'score';
+  if (sort === 'server') return '';
+  return 'newest';
+}
+
+function buildDealsPageUrl(
+  subTab: DealsSubTab,
+  opts: {
+    offset: number;
+    limit: number;
+    sort: DealSortMode;
+    category: string;
+    query: string;
+    cacheBust: string;
+  }
+): string {
+  if (subTab === 'must_grab') {
+    return `https://lalyvip.com/deal/api/deals?must_grab=1${opts.cacheBust}`;
+  }
+  const parts: string[] = [];
+  const serverSort = mapSortToServerParam(opts.sort);
+  if (serverSort) {
+    parts.push(`sort=${encodeURIComponent(serverSort)}`);
+  }
+  if (opts.category && opts.category !== 'all') {
+    parts.push(`category=${encodeURIComponent(opts.category)}`);
+  }
+  if (opts.query) {
+    parts.push(`q=${encodeURIComponent(opts.query)}`);
+  }
+  parts.push(`limit=${opts.limit}`);
+  parts.push(`offset=${opts.offset}`);
+  return `https://lalyvip.com/deal/api/deals?${parts.join('&')}${opts.cacheBust}`;
+}
+
+export interface FetchDealsOptions {
+  forceRefresh?: boolean;
+  lang?: Lang;
+  sort?: DealSortMode;
+  category?: string;
+  query?: string;
+  limit?: number;
+  preserveExisting?: DealsResult | null;
+}
+
 export async function fetchDeals(
   subTab: DealsSubTab,
-  opts: { forceRefresh?: boolean; lang?: Lang } = {}
+  opts: FetchDealsOptions = {}
 ): Promise<DealsResult> {
   const lang: Lang = opts.lang ?? 'zh';
-  const cacheKey = `cache:v4:deals:${subTab}`;
-  const cacheBust = opts.forceRefresh ? `&_t=${Date.now()}` : '';
-  const url =
-    subTab === 'must_grab'
-      ? `https://lalyvip.com/deal/api/deals?must_grab=1${cacheBust}`
-      : `https://lalyvip.com/deal/api/deals?sort=newest&limit=1000&offset=0${cacheBust}`;
+  const sort: DealSortMode = opts.sort ?? 'newest';
+  const cleanCategory =
+    opts.category && opts.category !== 'all' ? opts.category.trim() : 'all';
+  const cleanQuery = (opts.query ?? '').trim();
+  const limit = opts.limit ?? DEALS_PAGE_SIZE;
+  const querySignature = buildDealsQuerySignature({
+    sort,
+    category: cleanCategory,
+    query: cleanQuery,
+  });
+  const isDefaultCacheable =
+    subTab === 'must_grab' ||
+    (sort === 'newest' &&
+      cleanCategory === 'all' &&
+      !cleanQuery &&
+      limit === DEALS_PAGE_SIZE);
 
-  const cached = await getCached<SlimDealsPayload>(cacheKey, DEALS_CACHE_TTL_MS);
-  const staleFallback = cached?.data ?? null;
+  const cacheKey = `cache:v5:deals:${subTab}`;
+  const cacheBust = opts.forceRefresh ? `&_t=${Date.now()}` : '';
+  const url = buildDealsPageUrl(subTab, {
+    offset: 0,
+    limit,
+    sort,
+    category: cleanCategory,
+    query: cleanQuery,
+    cacheBust,
+  });
+
   let payload: SlimDealsPayload | null = null;
   let fetchedAt = Date.now();
 
-  if (!opts.forceRefresh && cached && !cached.expired) {
-    payload = cached.data;
-    fetchedAt = cached.fetchedAt;
+  if (isDefaultCacheable && !opts.forceRefresh) {
+    const cached = await getCached<SlimDealsPayload>(cacheKey, DEALS_CACHE_TTL_MS);
+    if (cached && !cached.expired) {
+      payload = cached.data;
+      fetchedAt = cached.fetchedAt;
+    }
   }
 
   if (!payload) {
     const res = await fetch(url, {
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(15000),
       cache: 'no-store',
     });
     if (!res.ok) {
       throw new Error(`福利雷达接口返回 ${res.status}`);
     }
     const raw = (await res.json()) as SlimDealsPayload;
-    const first = slimDealsResponse(raw);
-    let mergedDeals = [...first.deals];
-
-    if (subTab === 'clues') {
-      const pageSize = Math.max(200, Math.min(1000, first.limit ?? 1000));
-      const targetTotal = Math.min(
-        Math.max(first.total ?? 0, first.totals?.all ?? 0, mergedDeals.length),
-        10000
-      );
-      if ((first.has_more || targetTotal > mergedDeals.length) && mergedDeals.length > 0) {
-        const offsets: number[] = [];
-        for (let off = pageSize; off < targetTotal && offsets.length < 9; off += pageSize) {
-          offsets.push(off);
-        }
-        if (offsets.length > 0) {
-          let anyPageFailed = false;
-          const pages = await Promise.allSettled(
-            offsets.map(async (off) => {
-              const pRes = await fetch(
-                `https://lalyvip.com/deal/api/deals?sort=newest&limit=${pageSize}&offset=${off}${cacheBust}`,
-                { signal: AbortSignal.timeout(20000), cache: 'no-store' }
-              );
-              if (!pRes.ok) {
-                throw new Error(`HTTP ${pRes.status}`);
-              }
-              const pJson = (await pRes.json()) as SlimDealsPayload;
-              return slimDealsResponse(pJson).deals;
-            })
-          );
-          const seenIds = new Set(mergedDeals.map((d) => String(d.id)));
-          for (const settled of pages) {
-            if (settled.status !== 'fulfilled') {
-              anyPageFailed = true;
-              continue;
-            }
-            for (const deal of settled.value) {
-              const sid = String(deal.id);
-              if (!seenIds.has(sid)) {
-                seenIds.add(sid);
-                mergedDeals.push(deal);
-              }
-            }
-          }
-          if (anyPageFailed && staleFallback?.deals?.length) {
-            for (const deal of staleFallback.deals) {
-              const sid = String(deal.id);
-              if (!seenIds.has(sid)) {
-                seenIds.add(sid);
-                mergedDeals.push(deal);
-              }
-            }
-          }
-        }
-      }
+    payload = slimDealsResponse(raw);
+    if (isDefaultCacheable) {
+      fetchedAt = await setCached(cacheKey, payload);
     }
-
-    payload = { ...first, deals: mergedDeals };
-    fetchedAt = await setCached(cacheKey, payload);
   }
 
-  const cards = payload.deals.map((d) => normalizeDealCard(d, subTab, lang));
-  const categoryChips = buildCategoryChips(payload, cards, lang);
+  const freshCards = payload.deals.map((d) => normalizeDealCard(d, subTab, lang));
+  const categoryChips = buildCategoryChips(
+    payload,
+    freshCards,
+    lang,
+    subTab,
+    opts.preserveExisting?.categoryChips
+  );
+
+  const isFilteredClues =
+    subTab === 'clues' && (cleanCategory !== 'all' || Boolean(cleanQuery));
+  const matchedTotal =
+    subTab === 'clues'
+      ? Math.max(payload.total ?? 0, freshCards.length)
+      : freshCards.length;
+  const totalCount =
+    subTab === 'clues'
+      ? Math.max(
+          payload.totals?.all ?? 0,
+          !isFilteredClues ? (payload.total ?? 0) : 0,
+          opts.preserveExisting?.totalCount ?? 0,
+          freshCards.length
+        )
+      : freshCards.length;
+
+  let mergedCards = freshCards;
+  let nextOffset = freshCards.length;
+  if (
+    subTab === 'clues' &&
+    opts.preserveExisting &&
+    opts.preserveExisting.querySignature === querySignature &&
+    opts.preserveExisting.cards.length > freshCards.length
+  ) {
+    const seenIds = new Set(freshCards.map((c) => c.id));
+    mergedCards = [
+      ...freshCards,
+      ...opts.preserveExisting.cards.filter((c) => !seenIds.has(c.id)),
+    ];
+    nextOffset = Math.max(opts.preserveExisting.nextOffset, mergedCards.length);
+  }
+
+  const hasMore =
+    subTab === 'clues' &&
+    (mergedCards.length > freshCards.length
+      ? mergedCards.length < matchedTotal
+      : Boolean(payload.has_more) || mergedCards.length < matchedTotal);
 
   return {
-    cards,
+    cards: mergedCards,
     categoryChips,
-    totalCount: cards.length,
+    totalCount,
+    matchedTotal: Math.max(matchedTotal, mergedCards.length),
+    hasMore,
+    nextOffset,
+    querySignature,
     fetchedAt,
     mustGrab: Boolean(payload.must_grab) || subTab === 'must_grab',
+  };
+}
+
+export async function fetchMoreDeals(
+  prev: DealsResult,
+  opts: Omit<FetchDealsOptions, 'forceRefresh' | 'preserveExisting'> = {}
+): Promise<DealsResult> {
+  const lang: Lang = opts.lang ?? 'zh';
+  const sort: DealSortMode = opts.sort ?? 'newest';
+  const cleanCategory =
+    opts.category && opts.category !== 'all' ? opts.category.trim() : 'all';
+  const cleanQuery = (opts.query ?? '').trim();
+  const limit = opts.limit ?? DEALS_PAGE_SIZE;
+
+  const url = buildDealsPageUrl('clues', {
+    offset: prev.nextOffset,
+    limit,
+    sort,
+    category: cleanCategory,
+    query: cleanQuery,
+    cacheBust: '',
+  });
+
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(15000),
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new Error(`福利雷达接口返回 ${res.status}`);
+  }
+  const raw = (await res.json()) as SlimDealsPayload;
+  const pagePayload = slimDealsResponse(raw);
+  const fetchedAt = Date.now();
+  const pageCards = pagePayload.deals.map((d) => normalizeDealCard(d, 'clues', lang));
+
+  const seenIds = new Set(prev.cards.map((c) => c.id));
+  const appended = pageCards.filter((c) => !seenIds.has(c.id));
+  const mergedCards = [...prev.cards, ...appended];
+  const nextOffset = prev.nextOffset + pageCards.length;
+
+  const isFiltered = cleanCategory !== 'all' || Boolean(cleanQuery);
+  const matchedTotal = Math.max(
+    pagePayload.total ?? prev.matchedTotal,
+    mergedCards.length
+  );
+  const totalCount = Math.max(
+    pagePayload.totals?.all ?? 0,
+    !isFiltered ? (pagePayload.total ?? 0) : 0,
+    prev.totalCount,
+    mergedCards.length
+  );
+  const hasMore =
+    pageCards.length > 0 &&
+    (Boolean(pagePayload.has_more) || mergedCards.length < matchedTotal);
+
+  return {
+    cards: mergedCards,
+    categoryChips: buildCategoryChips(
+      pagePayload,
+      mergedCards,
+      lang,
+      'clues',
+      prev.categoryChips
+    ),
+    totalCount,
+    matchedTotal,
+    hasMore,
+    nextOffset,
+    querySignature: prev.querySignature,
+    fetchedAt,
+    mustGrab: false,
   };
 }

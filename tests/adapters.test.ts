@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { fetchDeals, sortDealCards } from '../src/adapters/deals';
+import { fetchDeals, fetchMoreDeals, sortDealCards } from '../src/adapters/deals';
 import { collectBenefits, fetchAiGuide } from '../src/adapters/aiGuide';
 import { fetchCloudProviders } from '../src/adapters/cloudProviders';
 import { fetchNavBootstrap } from '../src/adapters/navBootstrap';
@@ -520,8 +520,14 @@ describe('Six live source adapters', () => {
       fetchDeals('clues', { forceRefresh: false, lang: 'en' }),
       fetchDeals('must_grab', { forceRefresh: true, lang: 'zh' }),
     ]);
-    expect(cluesZh.cards.length).toBeGreaterThan(1000);
+    expect(cluesZh.cards.length).toBe(50);
+    expect(cluesZh.totalCount).toBeGreaterThan(1000);
+    expect(cluesZh.hasMore).toBe(true);
     expect(cluesZh.cards[0].favKey?.startsWith('deal:')).toBe(true);
+    const page2 = await fetchMoreDeals(cluesZh, { lang: 'zh' });
+    expect(page2.cards.length).toBeGreaterThan(50);
+    expect(new Set(page2.cards.map((c) => c.id)).size).toBe(page2.cards.length);
+    expect(page2.nextOffset).toBeGreaterThan(50);
     expect(mustGrab.cards.length).toBeGreaterThan(0);
     expect(mustGrab.cards.length).toBeLessThanOrEqual(100);
     expect(mustGrab.mustGrab).toBe(true);
@@ -788,7 +794,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
     expect(getTabCacheTtlMs('ai-cn')).toBe(1_800_000);
     expect(getTabCacheTtlMs('nav')).toBe(1_800_000);
 
-    await storageSet('cache:v4:deals:clues', {
+    await storageSet('cache:v5:deals:clues', {
       fetchedAt: Date.now() - (DEALS_CACHE_TTL_MS + 60_000),
       data: {
         must_grab: false,
@@ -814,33 +820,33 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       const res = await fetchDeals('clues', { forceRefresh: false, lang: 'zh' });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(fetchMock.mock.calls[0][0]).toBe(
-        'https://lalyvip.com/deal/api/deals?sort=newest&limit=1000&offset=0'
+        'https://lalyvip.com/deal/api/deals?sort=newest&limit=50&offset=0'
       );
       expect(fetchMock.mock.calls[0][1]?.cache).toBe('no-store');
       expect(res.cards[0].title).toBe('Fresh newest deal');
     } finally {
       vi.unstubAllGlobals();
-      await storageRemove('cache:v4:deals:clues');
+      await storageRemove('cache:v5:deals:clues');
     }
   });
 
-  it('purges legacy cache:v1-v3 keys without touching user data and appends cache-buster on forceRefresh', async () => {
+  it('purges legacy cache:v1-v4 keys without touching user data, preserves scrolled pages on head refresh, and appends cache-buster on forceRefresh', async () => {
     await storageSet('cache:v2:deals:clues', { obsolete: true });
-    await storageSet('cache:v3:deals:clues', { obsolete: true });
-    await storageSet('cache:v4:deals:clues', {
+    await storageSet('cache:v4:deals:clues', { obsolete: true });
+    await storageSet('cache:v5:deals:clues', {
       fetchedAt: Date.now(),
-      data: { must_grab: false, totals: { all: 1 }, deals: [{ id: 101, title: 'Cached v4 deal' }] },
+      data: { must_grab: false, totals: { all: 1 }, deals: [{ id: 101, title: 'Cached v5 deal' }] },
     });
     await storageSet('laly_radar_notes_v1', [{ id: 'keep-me' }]);
 
     await purgeLegacyCaches();
 
     const storedV2 = await getCached('cache:v2:deals:clues', DEALS_CACHE_TTL_MS);
-    const storedV3 = await getCached('cache:v3:deals:clues', DEALS_CACHE_TTL_MS);
-    const cachedV4 = await getCached('cache:v4:deals:clues', DEALS_CACHE_TTL_MS);
+    const storedV4 = await getCached('cache:v4:deals:clues', DEALS_CACHE_TTL_MS);
+    const cachedV5 = await getCached('cache:v5:deals:clues', DEALS_CACHE_TTL_MS);
     expect(storedV2).toBeNull();
-    expect(storedV3).toBeNull();
-    expect(cachedV4?.data).toBeTruthy();
+    expect(storedV4).toBeNull();
+    expect(cachedV5?.data).toBeTruthy();
     expect(await storageGet<Array<{ id: string }>>('laly_radar_notes_v1')).toEqual([
       { id: 'keep-me' },
     ]);
@@ -849,9 +855,9 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       ok: true,
       json: async () => ({
         must_grab: false,
-        total: 1,
-        has_more: false,
-        totals: { all: 1 },
+        total: 120,
+        has_more: true,
+        totals: { all: 120, by_category: { ai_credit: 60 } },
         deals: [{ id: 202, title: 'Force refreshed deal', created_at: '2026-11-27T03:00:00Z' }],
       }),
     });
@@ -860,13 +866,37 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       const res = await fetchDeals('clues', { forceRefresh: true, lang: 'zh' });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(String(fetchMock.mock.calls[0][0])).toMatch(
-        /^https:\/\/lalyvip\.com\/deal\/api\/deals\?sort=newest&limit=1000&offset=0&_t=\d+$/
+        /^https:\/\/lalyvip\.com\/deal\/api\/deals\?sort=newest&limit=50&offset=0&_t=\d+$/
       );
       expect(fetchMock.mock.calls[0][1]?.cache).toBe('no-store');
       expect(res.cards[0].title).toBe('Force refreshed deal');
+      expect(res.totalCount).toBe(120);
+
+      // Head-merge auto-refresh should prepend newest items without discarding scrolled page-2 items
+      const scrolledState = {
+        ...res,
+        cards: [
+          ...res.cards,
+          {
+            id: 'deal:clues:150',
+            title: 'Page 2 item',
+            badges: [],
+            filterKeys: { category: 'ai_credit' },
+            searchText: 'page 2',
+          },
+        ],
+        nextOffset: 100,
+      };
+      const merged = await fetchDeals('clues', {
+        forceRefresh: true,
+        lang: 'zh',
+        preserveExisting: scrolledState,
+      });
+      expect(merged.cards.map((c) => c.id)).toEqual(['deal:clues:202', 'deal:clues:150']);
+      expect(merged.nextOffset).toBe(100);
     } finally {
       vi.unstubAllGlobals();
-      await storageRemove('cache:v4:deals:clues');
+      await storageRemove('cache:v5:deals:clues');
       await storageRemove('laly_radar_notes_v1');
     }
   });

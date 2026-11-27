@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import {
+  buildDealsQuerySignature,
+  DEALS_PAGE_SIZE,
   fetchDeals,
+  fetchMoreDeals,
   sortDealCards,
   type DealsResult,
   type DealsSubTab,
@@ -206,6 +209,8 @@ export const App: React.FC = () => {
 
   // Per-source data slots
   const [dealsClues, setDealsClues] = useState<AsyncSlot<DealsResult>>(emptySlot);
+  const [dealsLoadingMore, setDealsLoadingMore] = useState(false);
+  const [debouncedDealQuery, setDebouncedDealQuery] = useState('');
   const [dealsMustGrab, setDealsMustGrab] = useState<AsyncSlot<DealsResult>>(emptySlot);
   const [aiCn, setAiCn] = useState<AsyncSlot<AiGuideResult>>(emptySlot);
   const [aiGlobal, setAiGlobal] = useState<AsyncSlot<AiGuideResult>>(emptySlot);
@@ -382,13 +387,64 @@ export const App: React.FC = () => {
     []
   );
 
+  const dealsCluesQuerySig = useMemo(
+    () =>
+      buildDealsQuerySignature({
+        sort: dealSort,
+        category: dealCategory,
+        query: debouncedDealQuery,
+      }),
+    [dealSort, dealCategory, debouncedDealQuery]
+  );
+
+  // Debounce quickFilter for server-side filtering on deals:clues
+  useEffect(() => {
+    if (activeTab !== 'deals' || subTabs.deals !== 'clues') {
+      if (debouncedDealQuery !== '') setDebouncedDealQuery('');
+      return;
+    }
+    const clean = quickFilter.trim().toLowerCase();
+    if (!clean) {
+      setDebouncedDealQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedDealQuery(clean);
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [activeTab, subTabs.deals, quickFilter, debouncedDealQuery]);
+
   const ensureCurrentTabLoaded = useCallback(
     (tab: MainTabId, currentSubTab: string, forceRefresh = false, targetLang: Lang = lang) => {
       if (tab === 'deals') {
         const sub = (currentSubTab === 'must_grab' ? 'must_grab' : 'clues') as DealsSubTab;
         if (sub === 'clues') {
-          if (forceRefresh || (isSlotStale(dealsClues, DEALS_CACHE_TTL_MS) && !dealsClues.loading)) {
-            void loadSlot(setDealsClues, () => fetchDeals('clues', { forceRefresh, lang: targetLang }));
+          const queryChanged = Boolean(
+            dealsClues.data && dealsClues.data.querySignature !== dealsCluesQuerySig
+          );
+          if (
+            forceRefresh ||
+            queryChanged ||
+            (isSlotStale(dealsClues, DEALS_CACHE_TTL_MS) && !dealsClues.loading)
+          ) {
+            const preserveExisting =
+              !queryChanged &&
+              dealsClues.data &&
+              dealsClues.data.querySignature === dealsCluesQuerySig &&
+              dealsClues.data.cards.length > DEALS_PAGE_SIZE
+                ? dealsClues.data
+                : null;
+            void loadSlot(setDealsClues, () =>
+              fetchDeals('clues', {
+                forceRefresh,
+                lang: targetLang,
+                sort: dealSort,
+                category: dealCategory,
+                query: debouncedDealQuery,
+                limit: DEALS_PAGE_SIZE,
+                preserveExisting,
+              })
+            );
           }
         } else if (
           forceRefresh ||
@@ -474,6 +530,10 @@ export const App: React.FC = () => {
       cloudCn,
       cloudGlobal,
       dealsClues,
+      dealsCluesQuerySig,
+      dealCategory,
+      dealSort,
+      debouncedDealQuery,
       dealsMustGrab,
       lang,
       loadSlot,
@@ -483,6 +543,50 @@ export const App: React.FC = () => {
       trendingData,
     ]
   );
+
+  const handleLoadMoreDeals = useCallback(async () => {
+    const current = dealsClues.data;
+    if (
+      dealsLoadingMore ||
+      dealsClues.loading ||
+      !current ||
+      !current.hasMore ||
+      current.querySignature !== dealsCluesQuerySig
+    ) {
+      return;
+    }
+    const expectedSig = current.querySignature;
+    setDealsLoadingMore(true);
+    try {
+      const next = await fetchMoreDeals(current, {
+        lang,
+        sort: dealSort,
+        category: dealCategory,
+        query: debouncedDealQuery,
+        limit: DEALS_PAGE_SIZE,
+      });
+      setDealsClues((prev) => {
+        if (!prev.data || prev.data.querySignature !== expectedSig) return prev;
+        return { data: next, loading: false, error: null };
+      });
+    } catch (err) {
+      setDealsClues((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : '加载更多失败',
+      }));
+    } finally {
+      setDealsLoadingMore(false);
+    }
+  }, [
+    dealsClues.data,
+    dealsClues.loading,
+    dealsLoadingMore,
+    dealsCluesQuerySig,
+    lang,
+    dealSort,
+    dealCategory,
+    debouncedDealQuery,
+  ]);
 
   useEffect(() => {
     if (!prefsLoaded) return;
@@ -591,7 +695,16 @@ export const App: React.FC = () => {
     void saveUiPrefs({ langPref: nextLang });
 
     if (dealsClues.data) {
-      void loadSlot(setDealsClues, () => fetchDeals('clues', { forceRefresh: false, lang: nextLang }));
+      void loadSlot(setDealsClues, () =>
+        fetchDeals('clues', {
+          forceRefresh: false,
+          lang: nextLang,
+          sort: dealSort,
+          category: dealCategory,
+          query: debouncedDealQuery,
+          limit: DEALS_PAGE_SIZE,
+        })
+      );
     }
     if (dealsMustGrab.data) {
       void loadSlot(setDealsMustGrab, () =>
@@ -1294,6 +1407,28 @@ export const App: React.FC = () => {
       cards: ordered,
       sourceLabel: tabLabel,
     });
+    if (activeTab === 'deals' && subTabs.deals === 'clues') {
+      void fetchDeals('clues', {
+        query: q,
+        sort: dealSort,
+        lang,
+        forceRefresh: true,
+        limit: DEALS_PAGE_SIZE,
+      })
+        .then((res) => {
+          setSearchState((prev) =>
+            prev && prev.mode === 'pool' && prev.query === q
+              ? {
+                  ...prev,
+                  cards: dealSort === 'expires' ? sortDealCards(res.cards, 'expires') : res.cards,
+                }
+              : prev
+          );
+        })
+        .catch(() => {
+          // Keep instant local matches if live search query fails
+        });
+    }
   };
 
   const runGithubSearch = async (query: string, page = 1) => {
@@ -1371,6 +1506,20 @@ export const App: React.FC = () => {
     const q = normalizeSearch(quickFilter);
     const sub = subTabs[activeTab];
 
+    if (
+      activeTab === 'deals' &&
+      sub === 'clues' &&
+      dealsClues.data?.querySignature === dealsCluesQuerySig
+    ) {
+      const serverFiltered =
+        q && q !== debouncedDealQuery
+          ? currentPoolCards.filter((card) => card.searchText.includes(q))
+          : currentPoolCards;
+      return dealSort === 'expires'
+        ? sortDealCards(serverFiltered, 'expires')
+        : serverFiltered;
+    }
+
     const filtered = currentPoolCards.filter((card) => {
       if (activeTab === 'deals') {
         if (dealCategory !== 'all' && card.filterKeys.category !== dealCategory) return false;
@@ -1412,6 +1561,9 @@ export const App: React.FC = () => {
     activeTab,
     subTabs,
     currentPoolCards,
+    dealsClues.data?.querySignature,
+    dealsCluesQuerySig,
+    debouncedDealQuery,
     quickFilter,
     dealCategory,
     dealSort,
@@ -1902,11 +2054,16 @@ export const App: React.FC = () => {
       );
     }
 
+    const isDealsClues = activeTab === 'deals' && subTabs.deals === 'clues';
     return (
       <InfiniteCardList
         lang={lang}
         cards={filteredCards}
         resetKey={`${lang}:${activeTab}:${subTabs[activeTab]}:${dealCategory}:${dealSort}:${aiBenefitKind}:${aiBoard}:${cloudKind}:${cloudStatus}:${navTag}:${blogCategory}:${blogTag}:${blogSort}:${quickFilter}`}
+        serverHasMore={isDealsClues ? Boolean(dealsClues.data?.hasMore) : false}
+        loadingMore={isDealsClues ? dealsLoadingMore : false}
+        serverTotalCount={isDealsClues ? dealsClues.data?.matchedTotal : undefined}
+        onLoadMore={isDealsClues ? () => void handleLoadMoreDeals() : undefined}
         favoritedKeys={favoritedKeys}
         onToggleFavorite={(card) => void handleToggleFavoriteCard(card)}
         todayClaimedKeys={todayClaimedKeys}
@@ -2064,7 +2221,13 @@ export const App: React.FC = () => {
                       }).length;
                       return aaHit + extHits;
                     })()
-                  : filteredCards.length
+                  : activeTab === 'deals' &&
+                      subTabs.deals === 'clues' &&
+                      dealsClues.data &&
+                      dealsClues.data.querySignature === dealsCluesQuerySig &&
+                      normalizeSearch(quickFilter) === debouncedDealQuery
+                    ? dealsClues.data.matchedTotal
+                    : filteredCards.length
           }
           totalCount={
             activeTab === 'trending'
@@ -2076,7 +2239,9 @@ export const App: React.FC = () => {
                 : activeTab === 'rankings'
                   ? (rankingsData.data?.externalBoards.length ?? 0) +
                     (rankingsData.data?.modelsCard ? 1 : 0)
-                  : currentPoolCards.length
+                  : activeTab === 'deals' && subTabs.deals === 'clues'
+                    ? (dealsClues.data?.totalCount ?? 0)
+                    : currentPoolCards.length
           }
         />
       ) : null}

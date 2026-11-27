@@ -10,6 +10,10 @@ interface InfiniteCardListProps {
   cards: RadarCard[];
   emptyText?: string;
   resetKey: string;
+  serverHasMore?: boolean;
+  loadingMore?: boolean;
+  serverTotalCount?: number;
+  onLoadMore?: () => void;
   favoritedKeys?: Set<string>;
   onToggleFavorite?: (card: RadarCard) => void;
   todayClaimedKeys?: Set<string>;
@@ -25,6 +29,10 @@ export const InfiniteCardList: React.FC<InfiniteCardListProps> = ({
   cards,
   emptyText,
   resetKey,
+  serverHasMore,
+  loadingMore,
+  serverTotalCount,
+  onLoadMore,
   favoritedKeys,
   onToggleFavorite,
   todayClaimedKeys,
@@ -36,27 +44,39 @@ export const InfiniteCardList: React.FC<InfiniteCardListProps> = ({
 }) => {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const prevLoadingMoreRef = useRef(false);
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
   }, [resetKey]);
 
   useEffect(() => {
+    if (prevLoadingMoreRef.current && !loadingMore) {
+      setVisibleCount((prev) => Math.min(cards.length, prev + PAGE_SIZE));
+    }
+    prevLoadingMoreRef.current = Boolean(loadingMore);
+  }, [loadingMore, cards.length]);
+
+  useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || visibleCount >= cards.length) return;
+    const hasMore = visibleCount < cards.length || Boolean(serverHasMore);
+    if (!el || !hasMore) return;
     if (typeof IntersectionObserver === 'undefined') return;
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        if (visibleCount < cards.length) {
           setVisibleCount((prev) => Math.min(cards.length, prev + PAGE_SIZE));
+        } else if (serverHasMore && !loadingMore && onLoadMore) {
+          onLoadMore();
         }
       },
-      { rootMargin: '220px' }
+      { rootMargin: '260px' }
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [cards.length, visibleCount]);
+  }, [cards.length, visibleCount, serverHasMore, loadingMore, onLoadMore]);
 
   if (cards.length === 0) {
     return (
@@ -67,7 +87,16 @@ export const InfiniteCardList: React.FC<InfiniteCardListProps> = ({
   }
 
   const slice = cards.slice(0, visibleCount);
-  const hasMore = visibleCount < cards.length;
+  const hasMore = visibleCount < cards.length || Boolean(serverHasMore);
+  const displayTotal = Math.max(serverTotalCount ?? cards.length, cards.length);
+
+  const handleLoadMoreClick = () => {
+    if (visibleCount < cards.length) {
+      setVisibleCount((prev) => Math.min(cards.length, prev + PAGE_SIZE));
+    } else if (serverHasMore && !loadingMore && onLoadMore) {
+      onLoadMore();
+    }
+  };
 
   return (
     <div className="p-3 space-y-2.5">
@@ -90,11 +119,16 @@ export const InfiniteCardList: React.FC<InfiniteCardListProps> = ({
         <div ref={sentinelRef} className="py-3 text-center">
           <button
             type="button"
-            onClick={() => setVisibleCount((prev) => Math.min(cards.length, prev + PAGE_SIZE))}
-            className="rounded-lg border px-3 py-1.5 text-[11.5px] font-medium cursor-pointer"
+            disabled={Boolean(loadingMore) && visibleCount >= cards.length}
+            onClick={handleLoadMoreClick}
+            className="rounded-lg border px-3 py-1.5 text-[11.5px] font-medium cursor-pointer disabled:opacity-60"
             style={{ borderColor: 'var(--line)', background: 'var(--paper)', color: 'var(--muted)' }}
           >
-            {t(lang, 'loadMore')} ({t(lang, 'loadedPrefix')} {slice.length} / {cards.length})
+            {loadingMore && visibleCount >= cards.length
+              ? lang === 'zh'
+                ? '正在加载更多...'
+                : 'Loading more...'
+              : `${t(lang, 'loadMore')} (${t(lang, 'loadedPrefix')} ${slice.length} / ${displayTotal})`}
           </button>
         </div>
       )}

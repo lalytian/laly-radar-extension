@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Laly快讯雷达站",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "minimum_chrome_version": "116",
   "homepage_url": "https://lalyvip.com/",
   "description": "Laly 全生态聚合侧边栏：福利线索、AI 重置雷达、第三方排行榜、国内外 AI/云指南、领取日历勋章、内容收藏、导航、博客与本地便签。",
