@@ -20,7 +20,10 @@ import {
   BLOG_CACHE_TTL_MS,
   CACHE_TTL_MS,
   DEALS_CACHE_TTL_MS,
+  getCached,
   getTabCacheTtlMs,
+  purgeLegacyCaches,
+  storageGet,
   storageRemove,
   storageSet,
 } from '../src/lib/cache';
@@ -815,6 +818,119 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       );
       expect(fetchMock.mock.calls[0][1]?.cache).toBe('no-store');
       expect(res.cards[0].title).toBe('Fresh newest deal');
+    } finally {
+      vi.unstubAllGlobals();
+      await storageRemove('cache:v4:deals:clues');
+    }
+  });
+
+  it('purges legacy cache:v1-v3 keys without touching user data and appends cache-buster on forceRefresh', async () => {
+    await storageSet('cache:v2:deals:clues', { obsolete: true });
+    await storageSet('cache:v3:deals:clues', { obsolete: true });
+    await storageSet('cache:v4:deals:clues', {
+      fetchedAt: Date.now(),
+      data: { must_grab: false, totals: { all: 1 }, deals: [{ id: 101, title: 'Cached v4 deal' }] },
+    });
+    await storageSet('laly_radar_notes_v1', [{ id: 'keep-me' }]);
+
+    await purgeLegacyCaches();
+
+    const storedV2 = await getCached('cache:v2:deals:clues', DEALS_CACHE_TTL_MS);
+    const storedV3 = await getCached('cache:v3:deals:clues', DEALS_CACHE_TTL_MS);
+    const cachedV4 = await getCached('cache:v4:deals:clues', DEALS_CACHE_TTL_MS);
+    expect(storedV2).toBeNull();
+    expect(storedV3).toBeNull();
+    expect(cachedV4?.data).toBeTruthy();
+    expect(await storageGet<Array<{ id: string }>>('laly_radar_notes_v1')).toEqual([
+      { id: 'keep-me' },
+    ]);
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        must_grab: false,
+        total: 1,
+        has_more: false,
+        totals: { all: 1 },
+        deals: [{ id: 202, title: 'Force refreshed deal', created_at: '2026-11-27T03:00:00Z' }],
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const res = await fetchDeals('clues', { forceRefresh: true, lang: 'zh' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(String(fetchMock.mock.calls[0][0])).toMatch(
+        /^https:\/\/lalyvip\.com\/deal\/api\/deals\?sort=newest&limit=1000&offset=0&_t=\d+$/
+      );
+      expect(fetchMock.mock.calls[0][1]?.cache).toBe('no-store');
+      expect(res.cards[0].title).toBe('Force refreshed deal');
+    } finally {
+      vi.unstubAllGlobals();
+      await storageRemove('cache:v4:deals:clues');
+      await storageRemove('laly_radar_notes_v1');
+    }
+  });
+
+  it('adds Telegram social risk badge and warning even when backend risk=ok, while keeping higher risks and skipping normal forum ok deals', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        must_grab: false,
+        total: 3,
+        has_more: false,
+        totals: { all: 3 },
+        deals: [
+          {
+            id: 301,
+            title: 'TG Promo Deal',
+            platform: 'tg',
+            source_name: 'tg_pojie',
+            risk: 'ok',
+            warnings: null,
+            created_at: '2026-11-27T04:00:00Z',
+          },
+          {
+            id: 302,
+            title: 'TG Scam Deal',
+            platform: 'tg',
+            source_name: 'tg_baccano',
+            risk: 'scam',
+            warnings: 'Suspicious domain',
+            created_at: '2026-11-27T03:59:00Z',
+          },
+          {
+            id: 303,
+            title: 'Normal Forum Deal',
+            platform: 'forum',
+            source_name: 'nodeseek_rss',
+            risk: 'ok',
+            warnings: null,
+            created_at: '2026-11-27T03:58:00Z',
+          },
+        ],
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const zh = await fetchDeals('clues', { forceRefresh: true, lang: 'zh' });
+      const tgOk = zh.cards.find((c) => c.id === 'deal:clues:301');
+      const tgScam = zh.cards.find((c) => c.id === 'deal:clues:302');
+      const forumOk = zh.cards.find((c) => c.id === 'deal:clues:303');
+
+      expect(tgOk?.badges).toContainEqual({ text: 'TG社媒·需核验', tone: 'warn' });
+      expect(tgOk?.warningText).toContain('Telegram');
+
+      expect(tgScam?.badges).toContainEqual({ text: 'TG社媒·需核验', tone: 'warn' });
+      expect(tgScam?.badges).toContainEqual({ text: '风险:高危', tone: 'warn' });
+      expect(tgScam?.warningText).toContain('TG社媒搬运');
+
+      expect(forumOk?.badges.some((b) => b.text.includes('TG'))).toBe(false);
+      expect(forumOk?.warningText).toBeUndefined();
+
+      const en = await fetchDeals('clues', { forceRefresh: false, lang: 'en' });
+      const tgOkEn = en.cards.find((c) => c.id === 'deal:clues:301');
+      expect(tgOkEn?.badges).toContainEqual({ text: 'TG Social · Verify', tone: 'warn' });
+      expect(tgOkEn?.warningText).toContain('Telegram social channel');
     } finally {
       vi.unstubAllGlobals();
       await storageRemove('cache:v4:deals:clues');

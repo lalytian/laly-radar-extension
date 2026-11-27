@@ -53,6 +53,13 @@ export interface DealsResult {
   mustGrab: boolean;
 }
 
+function trimCacheText(val?: string | null, maxLen = 600): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen)}…` : trimmed;
+}
+
 function slimDealsResponse(json: SlimDealsPayload): SlimDealsPayload {
   const rawDeals = Array.isArray(json.deals) ? json.deals : [];
   return {
@@ -65,30 +72,36 @@ function slimDealsResponse(json: SlimDealsPayload): SlimDealsPayload {
       all: json.totals?.all,
       by_category: json.totals?.by_category ?? {},
     },
-    deals: rawDeals.map((d) => ({
-      id: d.id,
-      title: d.title,
-      title_zh: d.title_zh,
-      title_en: d.title_en,
-      summary: d.summary,
-      summary_zh: d.summary_zh,
-      summary_en: d.summary_en,
-      vendor: d.vendor,
-      credit: d.credit,
-      expires_at: d.expires_at,
-      link: d.link,
-      category: d.category,
-      score: d.score,
-      risk: d.risk,
-      warnings: d.warnings,
-      freebie: d.freebie,
-      status: d.status,
-      created_at: d.created_at,
-      published_at: d.published_at,
-      ai_note: d.ai_note,
-      source_name: d.source_name,
-      platform: d.platform,
-    })),
+    deals: rawDeals.map((d) => {
+      const title = trimCacheText(d.title, 260);
+      const titleZhRaw = trimCacheText(d.title_zh, 260);
+      const summary = trimCacheText(d.summary, 600);
+      const summaryZhRaw = trimCacheText(d.summary_zh, 600);
+      return {
+        id: d.id,
+        title,
+        title_zh: titleZhRaw && titleZhRaw !== title ? titleZhRaw : undefined,
+        title_en: trimCacheText(d.title_en, 260),
+        summary,
+        summary_zh: summaryZhRaw && summaryZhRaw !== summary ? summaryZhRaw : undefined,
+        summary_en: trimCacheText(d.summary_en, 600),
+        vendor: d.vendor,
+        credit: d.credit,
+        expires_at: d.expires_at,
+        link: d.link,
+        category: d.category,
+        score: d.score,
+        risk: d.risk,
+        warnings: d.warnings,
+        freebie: d.freebie,
+        status: d.status,
+        created_at: d.created_at,
+        published_at: d.published_at,
+        ai_note: trimCacheText(d.ai_note, 600),
+        source_name: d.source_name,
+        platform: d.platform,
+      };
+    }),
   };
 }
 
@@ -97,6 +110,17 @@ function normalizeWarnings(warnings: RawDeal['warnings']): string {
     return warnings.map((w) => String(w || '').trim()).filter(Boolean).join(' · ');
   }
   return String(warnings ?? '').trim();
+}
+
+export function isTelegramDeal(
+  d: Pick<RawDeal, 'platform' | 'source_name' | 'link'>
+): boolean {
+  const plat = String(d.platform ?? '').trim().toLowerCase();
+  if (plat === 'tg' || plat === 'telegram') return true;
+  const src = String(d.source_name ?? '').trim().toLowerCase();
+  if (src.startsWith('tg_') || src === 'telegram') return true;
+  const link = String(d.link ?? '').trim().toLowerCase();
+  return /^https?:\/\/(t\.me|telegram\.me)\//i.test(link);
 }
 
 function normalizeDealCard(d: RawDeal, subTab: DealsSubTab, lang: Lang): RadarCard {
@@ -108,12 +132,25 @@ function normalizeDealCard(d: RawDeal, subTab: DealsSubTab, lang: Lang): RadarCa
   const category = (d.category || 'other').trim();
   const categoryLabel = translateDealCategory(category, lang);
 
+  const isTg = isTelegramDeal(d);
   const badges: CardBadge[] = [{ text: categoryLabel, tone: 'accent' }];
   if (d.freebie) {
     badges.push({ text: lang === 'zh' ? '白嫖/免费' : 'Freebie', tone: 'blue' });
   }
+  if (isTg) {
+    badges.push({
+      text: lang === 'zh' ? 'TG社媒·需核验' : 'TG Social · Verify',
+      tone: 'warn',
+    });
+  }
   const normRisk = (d.risk || '').trim().toLowerCase();
-  if (normRisk && normRisk !== 'ok' && normRisk !== 'low' && normRisk !== 'none') {
+  if (
+    normRisk &&
+    normRisk !== 'ok' &&
+    normRisk !== 'low' &&
+    normRisk !== 'none' &&
+    !(isTg && normRisk === 'caution')
+  ) {
     const riskText =
       normRisk === 'caution'
         ? lang === 'zh'
@@ -157,7 +194,16 @@ function normalizeDealCard(d: RawDeal, subTab: DealsSubTab, lang: Lang): RadarCa
     });
   }
 
-  const warningText = normalizeWarnings(d.warnings);
+  const rawWarning = normalizeWarnings(d.warnings);
+  const warningText = isTg
+    ? rawWarning
+      ? lang === 'zh'
+        ? `TG社媒搬运 · ${rawWarning}`
+        : `Telegram source · ${rawWarning}`
+      : lang === 'zh'
+        ? '来源为 Telegram 社媒频道搬运，请自行核验活动真伪与链接安全性。'
+        : 'Sourced from a Telegram social channel. Please verify authenticity and link safety before proceeding.'
+    : rawWarning;
   const metaLine = d.credit
     ? `${lang === 'zh' ? '额度：' : 'Credit: '}${String(d.credit).trim()}`
     : '';
@@ -171,6 +217,7 @@ function normalizeDealCard(d: RawDeal, subTab: DealsSubTab, lang: Lang): RadarCa
     d.credit,
     categoryLabel,
     warningText,
+    isTg ? 'telegram tg 社媒风险' : '',
   ]
     .filter(Boolean)
     .join(' ')
@@ -284,25 +331,25 @@ export async function fetchDeals(
 ): Promise<DealsResult> {
   const lang: Lang = opts.lang ?? 'zh';
   const cacheKey = `cache:v4:deals:${subTab}`;
+  const cacheBust = opts.forceRefresh ? `&_t=${Date.now()}` : '';
   const url =
     subTab === 'must_grab'
-      ? 'https://lalyvip.com/deal/api/deals?must_grab=1'
-      : 'https://lalyvip.com/deal/api/deals?sort=newest&limit=1000&offset=0';
+      ? `https://lalyvip.com/deal/api/deals?must_grab=1${cacheBust}`
+      : `https://lalyvip.com/deal/api/deals?sort=newest&limit=1000&offset=0${cacheBust}`;
 
+  const cached = await getCached<SlimDealsPayload>(cacheKey, DEALS_CACHE_TTL_MS);
+  const staleFallback = cached?.data ?? null;
   let payload: SlimDealsPayload | null = null;
   let fetchedAt = Date.now();
 
-  if (!opts.forceRefresh) {
-    const cached = await getCached<SlimDealsPayload>(cacheKey, DEALS_CACHE_TTL_MS);
-    if (cached && !cached.expired) {
-      payload = cached.data;
-      fetchedAt = cached.fetchedAt;
-    }
+  if (!opts.forceRefresh && cached && !cached.expired) {
+    payload = cached.data;
+    fetchedAt = cached.fetchedAt;
   }
 
   if (!payload) {
     const res = await fetch(url, {
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(20000),
       cache: 'no-store',
     });
     if (!res.ok) {
@@ -324,21 +371,36 @@ export async function fetchDeals(
           offsets.push(off);
         }
         if (offsets.length > 0) {
+          let anyPageFailed = false;
           const pages = await Promise.allSettled(
             offsets.map(async (off) => {
               const pRes = await fetch(
-                `https://lalyvip.com/deal/api/deals?sort=newest&limit=${pageSize}&offset=${off}`,
-                { signal: AbortSignal.timeout(15000), cache: 'no-store' }
+                `https://lalyvip.com/deal/api/deals?sort=newest&limit=${pageSize}&offset=${off}${cacheBust}`,
+                { signal: AbortSignal.timeout(20000), cache: 'no-store' }
               );
-              if (!pRes.ok) return [] as RawDeal[];
+              if (!pRes.ok) {
+                throw new Error(`HTTP ${pRes.status}`);
+              }
               const pJson = (await pRes.json()) as SlimDealsPayload;
               return slimDealsResponse(pJson).deals;
             })
           );
           const seenIds = new Set(mergedDeals.map((d) => String(d.id)));
           for (const settled of pages) {
-            if (settled.status !== 'fulfilled') continue;
+            if (settled.status !== 'fulfilled') {
+              anyPageFailed = true;
+              continue;
+            }
             for (const deal of settled.value) {
+              const sid = String(deal.id);
+              if (!seenIds.has(sid)) {
+                seenIds.add(sid);
+                mergedDeals.push(deal);
+              }
+            }
+          }
+          if (anyPageFailed && staleFallback?.deals?.length) {
+            for (const deal of staleFallback.deals) {
               const sid = String(deal.id);
               if (!seenIds.has(sid)) {
                 seenIds.add(sid);

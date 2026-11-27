@@ -53,7 +53,21 @@ export async function storageSet<T>(key: string, value: T): Promise<void> {
     try {
       await chrome.storage.local.set({ [key]: value });
     } catch {
-      // Ignore quota exceeded gracefully
+      // Evict other cached feed keys on quota pressure, never touching laly_radar_* user data
+      if (key.startsWith('cache:')) {
+        try {
+          const all = await chrome.storage.local.get(null);
+          const evictKeys = Object.keys(all).filter(
+            (k) => k.startsWith('cache:') && k !== key
+          );
+          if (evictKeys.length > 0) {
+            await chrome.storage.local.remove(evictKeys);
+            await chrome.storage.local.set({ [key]: value });
+          }
+        } catch {
+          // Ignore unrecoverable storage quota errors gracefully
+        }
+      }
     }
     return;
   }
@@ -66,6 +80,36 @@ export async function storageSet<T>(key: string, value: T): Promise<void> {
     return;
   }
   memoryFallback.set(key, value);
+}
+
+export async function purgeLegacyCaches(): Promise<void> {
+  const legacyRe = /^cache:v[123]:/;
+  if (hasChromeStorage()) {
+    try {
+      const all = await chrome.storage.local.get(null);
+      const legacyKeys = Object.keys(all).filter((k) => legacyRe.test(k));
+      if (legacyKeys.length > 0) {
+        await chrome.storage.local.remove(legacyKeys);
+      }
+    } catch {
+      // Ignore storage inspection failures
+    }
+    return;
+  }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const toRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i);
+        if (k && legacyRe.test(k)) toRemove.push(k);
+      }
+      for (const k of toRemove) {
+        localStorage.removeItem(k);
+      }
+    } catch {
+      // Ignore localStorage cleanup failures
+    }
+  }
 }
 
 export async function storageRemove(key: string): Promise<void> {

@@ -2,8 +2,10 @@
 
 const ALARM_NAME = 'laly-radar-poll';
 const POLL_URL = 'https://lalyvip.com/deal/api/deals?must_grab=1';
+const CLUES_HEAD_URL = 'https://lalyvip.com/deal/api/deals?sort=newest&limit=1&offset=0';
 const SEEN_KEY = 'laly_badge_seen_ids';
 const LATEST_KEY = 'laly_badge_latest_ids';
+const CLUES_HEAD_KEY = 'laly_deals_latest_head_id';
 
 function ensureSidePanel(): void {
   try {
@@ -26,7 +28,7 @@ async function ensureAlarm(): Promise<void> {
   }
 }
 
-async function pollUpdates(): Promise<void> {
+async function pollMustGrab(): Promise<void> {
   try {
     const res = await fetch(POLL_URL, {
       signal: AbortSignal.timeout(10000),
@@ -65,6 +67,32 @@ async function pollUpdates(): Promise<void> {
   } catch {
     // Silent background poll failure; sidepanel handles UI errors per source
   }
+}
+
+async function pollCluesHead(): Promise<void> {
+  try {
+    const res = await fetch(CLUES_HEAD_URL, {
+      signal: AbortSignal.timeout(10000),
+      cache: 'no-store',
+    });
+    if (!res.ok) return;
+    const json = (await res.json()) as {
+      deals?: Array<{ id?: string | number; created_at?: string; published_at?: string | null }>;
+    };
+    const top = Array.isArray(json.deals) ? json.deals[0] : undefined;
+    if (!top?.id) return;
+    const head = `${top.id}:${top.created_at ?? top.published_at ?? ''}`;
+    const stored = await chrome.storage.local.get([CLUES_HEAD_KEY]);
+    if (stored[CLUES_HEAD_KEY] !== head) {
+      await chrome.storage.local.set({ [CLUES_HEAD_KEY]: head });
+    }
+  } catch {
+    // Silent background poll failure
+  }
+}
+
+async function pollUpdates(): Promise<void> {
+  await Promise.allSettled([pollMustGrab(), pollCluesHead()]);
 }
 
 ensureSidePanel();

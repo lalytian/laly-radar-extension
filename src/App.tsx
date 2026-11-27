@@ -53,6 +53,7 @@ import {
   clearBadge,
   loadRadarApiSettings,
   loadUiPrefs,
+  purgeLegacyCaches,
   saveRadarApiSettings,
   saveUiPrefs,
 } from './lib/cache';
@@ -219,6 +220,8 @@ export const App: React.FC = () => {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const savedScrollTopRef = useRef<number>(0);
   const authSessionRef = useRef<AuthSession | null>(null);
+  const slotSeqRef = useRef(new Map<unknown, number>());
+  const lastWakeupCheckRef = useRef<number>(0);
 
   useEffect(() => {
     authSessionRef.current = authSession;
@@ -253,6 +256,7 @@ export const App: React.FC = () => {
   // Restore UI prefs, local favorites/claims, nav site favorites bridge & clear badge on open
   useEffect(() => {
     clearBadge();
+    void purgeLegacyCaches();
     void Promise.all([
       loadUiPrefs(),
       loadRadarApiSettings(),
@@ -359,11 +363,15 @@ export const App: React.FC = () => {
       setter: React.Dispatch<React.SetStateAction<AsyncSlot<T>>>,
       fetcher: () => Promise<T>
     ) => {
+      const seq = (slotSeqRef.current.get(setter) ?? 0) + 1;
+      slotSeqRef.current.set(setter, seq);
       setter((prev) => ({ ...prev, loading: true, error: null }));
       try {
         const data = await fetcher();
+        if (slotSeqRef.current.get(setter) !== seq) return;
         setter({ data, loading: false, error: null });
       } catch (err) {
+        if (slotSeqRef.current.get(setter) !== seq) return;
         setter((prev) => ({
           data: prev.data,
           loading: false,
@@ -481,36 +489,56 @@ export const App: React.FC = () => {
     ensureCurrentTabLoaded(activeTab, subTabs[activeTab], false, lang);
   }, [prefsLoaded, activeTab, subTabs, lang, ensureCurrentTabLoaded]);
 
+  const refreshCtxRef = useRef({
+    activeTab,
+    subTabs,
+    lang,
+    ensureCurrentTabLoaded,
+  });
+  refreshCtxRef.current = { activeTab, subTabs, lang, ensureCurrentTabLoaded };
+
   // Live relative-time clock tick & periodic foreground staleness check every 60s
+  // Stable interval bound only to [prefsLoaded] so frequent slot updates never reset the timer
   useEffect(() => {
     if (!prefsLoaded) return;
     const timer = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
+      if (document.visibilityState === 'hidden') return;
       setClockTick((n) => n + 1);
-      if (activeTab !== 'notes' && activeTab !== 'saved') {
-        ensureCurrentTabLoaded(activeTab, subTabs[activeTab], false, lang);
+      const { activeTab: tab, subTabs: subs, lang: l, ensureCurrentTabLoaded: load } =
+        refreshCtxRef.current;
+      if (tab !== 'notes' && tab !== 'saved') {
+        load(tab, subs[tab], false, l);
       }
     }, 60_000);
     return () => window.clearInterval(timer);
-  }, [prefsLoaded, activeTab, subTabs, lang, ensureCurrentTabLoaded]);
+  }, [prefsLoaded]);
 
-  // Revalidate immediately when the Side Panel becomes visible or regains window focus
+  // Revalidate immediately when the Side Panel becomes visible, regains focus, or receives pointer entry
   useEffect(() => {
     if (!prefsLoaded) return;
-    const handleWakeup = () => {
+    const triggerRevalidate = (throttled: boolean) => {
       if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (throttled && now - lastWakeupCheckRef.current < 15_000) return;
+      lastWakeupCheckRef.current = now;
       setClockTick((n) => n + 1);
-      if (activeTab !== 'notes' && activeTab !== 'saved') {
-        ensureCurrentTabLoaded(activeTab, subTabs[activeTab], false, lang);
+      const { activeTab: tab, subTabs: subs, lang: l, ensureCurrentTabLoaded: load } =
+        refreshCtxRef.current;
+      if (tab !== 'notes' && tab !== 'saved') {
+        load(tab, subs[tab], false, l);
       }
     };
+    const handleWakeup = () => triggerRevalidate(false);
+    const handlePointerWakeup = () => triggerRevalidate(true);
     document.addEventListener('visibilitychange', handleWakeup);
     window.addEventListener('focus', handleWakeup);
+    document.addEventListener('pointerenter', handlePointerWakeup, { passive: true });
     return () => {
       document.removeEventListener('visibilitychange', handleWakeup);
       window.removeEventListener('focus', handleWakeup);
+      document.removeEventListener('pointerenter', handlePointerWakeup);
     };
-  }, [prefsLoaded, activeTab, subTabs, lang, ensureCurrentTabLoaded]);
+  }, [prefsLoaded]);
 
   // Sync with background poller & nav site content bridge via chrome.storage.onChanged
   useEffect(() => {
@@ -521,8 +549,13 @@ export const App: React.FC = () => {
       areaName: string
     ) => {
       if (areaName !== 'local') return;
-      if (changes.laly_badge_latest_ids && activeTab === 'deals') {
-        ensureCurrentTabLoaded('deals', subTabs.deals, true, lang);
+      const { activeTab: tab, subTabs: subs, lang: l, ensureCurrentTabLoaded: load } =
+        refreshCtxRef.current;
+      if (changes.laly_badge_latest_ids && tab === 'deals') {
+        load('deals', subs.deals, true, l);
+      }
+      if (changes.laly_deals_latest_head_id && tab === 'deals' && subs.deals === 'clues') {
+        load('deals', 'clues', true, l);
       }
       if (NAV_FAV_IDS_STORAGE_KEY in changes) {
         const nextIds = Array.isArray(changes[NAV_FAV_IDS_STORAGE_KEY]?.newValue)
@@ -533,7 +566,7 @@ export const App: React.FC = () => {
     };
     chrome.storage.onChanged.addListener(onStorageChanged);
     return () => chrome.storage.onChanged.removeListener(onStorageChanged);
-  }, [prefsLoaded, activeTab, subTabs, lang, ensureCurrentTabLoaded]);
+  }, [prefsLoaded]);
 
   // Merge website `laly_go_favs` site IDs into extension favorites whenever nav directory loads
   useEffect(() => {
@@ -2108,7 +2141,43 @@ export const App: React.FC = () => {
             onLoadMore={() => void runGithubSearch(searchState.query, searchState.page + 1)}
           />
         ) : (
-          renderNormalContent()
+          <>
+            {!calendarOpen &&
+              activeTab !== 'notes' &&
+              activeTab !== 'saved' &&
+              activeMeta.error &&
+              activeMeta.fetchedAt !== null && (
+                <div
+                  className="mx-3 mt-2 flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px]"
+                  style={{
+                    background: 'var(--warn-bg)',
+                    borderColor: 'var(--line)',
+                    color: 'var(--warn-fg)',
+                  }}
+                >
+                  <span className="min-w-0 truncate">
+                    {lang === 'zh'
+                      ? `刷新失败（当前展示缓存）：${activeMeta.error}`
+                      : `Refresh failed (cached): ${activeMeta.error}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      ensureCurrentTabLoaded(activeTab, subTabs[activeTab], true, lang)
+                    }
+                    className="shrink-0 rounded border px-2 py-0.5 font-semibold cursor-pointer"
+                    style={{
+                      background: 'var(--paper)',
+                      borderColor: 'var(--line)',
+                      color: 'var(--ink)',
+                    }}
+                  >
+                    {lang === 'zh' ? '重试' : 'Retry'}
+                  </button>
+                </div>
+              )}
+            {renderNormalContent()}
+          </>
         )}
       </main>
     </div>
