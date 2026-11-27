@@ -83,7 +83,7 @@ export async function storageSet<T>(key: string, value: T): Promise<void> {
 }
 
 export async function purgeLegacyCaches(): Promise<void> {
-  const legacyRe = /^cache:v[1234]:/;
+  const legacyRe = /^cache:v[1234]:deals:/;
   if (hasChromeStorage()) {
     try {
       const all = await chrome.storage.local.get(null);

@@ -41,6 +41,7 @@ interface RawHaloPost {
 
 interface HaloPostsPageResponse {
   total?: number;
+  totalPages?: number;
   hasNext?: boolean;
   items?: RawHaloPost[];
 }
@@ -251,10 +252,10 @@ export async function fetchBlogPosts(
   try {
     const collected: RawHaloPost[] = [];
     for (let page = 1; page <= 3; page += 1) {
-      const resp = await fetch(`${HALO_POSTS_API}?page=${page}&size=300`, {
+      const resp = await fetch(`${HALO_POSTS_API}?page=${page}&size=200`, {
         headers: { Accept: 'application/json' },
         signal: AbortSignal.timeout(15000),
-        cache: 'no-store',
+        ...(forceRefresh ? { cache: 'no-store' as const } : {}),
       });
       if (!resp.ok) {
         throw new Error(`HTTP ${resp.status} from ${HALO_POSTS_API}`);
@@ -262,7 +263,11 @@ export async function fetchBlogPosts(
       const payload = (await resp.json()) as HaloPostsPageResponse;
       const items = Array.isArray(payload.items) ? payload.items.map(slimPost) : [];
       collected.push(...items);
-      if (!payload.hasNext || items.length === 0) {
+      if (
+        !payload.hasNext ||
+        (typeof payload.totalPages === 'number' && page >= payload.totalPages) ||
+        items.length === 0
+      ) {
         break;
       }
     }

@@ -155,7 +155,7 @@ export async function fetchNavBootstrap(
   if (!payload) {
     const res = await fetch(url, {
       signal: AbortSignal.timeout(15000),
-      cache: 'no-store',
+      ...(opts.forceRefresh ? { cache: 'no-store' as const } : {}),
     });
     if (!res.ok) {
       throw new Error(`导航目录接口返回 ${res.status}`);

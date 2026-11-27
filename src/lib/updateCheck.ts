@@ -65,12 +65,12 @@ export function getInstalledVersion(): string {
   try {
     if (typeof chrome !== 'undefined' && chrome.runtime?.getManifest) {
       const v = chrome.runtime.getManifest()?.version;
-      if (v) return normalizeVersion(v) || '1.0.3';
+      if (v) return normalizeVersion(v) || '1.0.4';
     }
   } catch {
     // Ignore outside extension runtime
   }
-  return '1.0.3';
+  return '1.0.4';
 }
 
 export function isCwsInstall(): boolean {
@@ -109,7 +109,7 @@ interface RawGithubRelease {
 export async function checkExtensionUpdate(
   opts: { forceRefresh?: boolean; currentVersion?: string } = {}
 ): Promise<UpdateCheckResult | null> {
-  const currentVersion = normalizeVersion(opts.currentVersion ?? getInstalledVersion()) || '1.0.3';
+  const currentVersion = normalizeVersion(opts.currentVersion ?? getInstalledVersion()) || '1.0.4';
   const isCws = isCwsInstall();
 
   const rawPending = await storageGet<string>(CWS_PENDING_UPDATE_KEY);

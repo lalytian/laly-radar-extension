@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
-import { fetchDeals, fetchMoreDeals, sortDealCards } from '../src/adapters/deals';
+import {
+  fetchDeals,
+  fetchMoreDeals,
+  resetDealsBackoffForTest,
+  sortDealCards,
+} from '../src/adapters/deals';
 import { collectBenefits, fetchAiGuide } from '../src/adapters/aiGuide';
 import { fetchCloudProviders } from '../src/adapters/cloudProviders';
 import { fetchNavBootstrap } from '../src/adapters/navBootstrap';
@@ -907,6 +912,122 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       vi.unstubAllGlobals();
       await storageRemove('cache:v5:deals:clues');
       await storageRemove('laly_radar_notes_v1');
+    }
+  });
+
+  it('uses include_totals=0 on pagination/filtered queries, enforces 429 Retry-After backoff, and omits no-store on semi-static non-forced fetches', async () => {
+    await resetDealsBackoffForTest();
+    await storageRemove('cache:v2:fuli:bootstrap');
+    await storageRemove('cache:v1:rankings');
+
+    const firstPage = {
+      cards: [
+        {
+          id: 'deal:clues:10',
+          title: 'First item',
+          badges: [],
+          filterKeys: { category: 'ai_credit' },
+          searchText: 'first',
+        },
+      ],
+      categoryChips: [{ key: 'ai_credit', label: 'AI 额度', count: 716 }],
+      totalCount: 3350,
+      matchedTotal: 716,
+      hasMore: true,
+      nextOffset: 50,
+      querySignature: 'newest|ai_credit|',
+      fetchedAt: Date.now(),
+      mustGrab: false,
+    };
+
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => ({
+        must_grab: false,
+        total: 716,
+        has_more: true,
+        totals: {},
+        deals: [
+          {
+            id: 222,
+            title: 'Filtered AI deal',
+            category: 'ai_credit',
+            created_at: '2026-11-27T05:00:00Z',
+          },
+        ],
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      // Filtered query with existing chips appends include_totals=0 and keeps full-catalog chips/totalCount
+      const filtered = await fetchDeals('clues', {
+        forceRefresh: false,
+        lang: 'zh',
+        category: 'ai_credit',
+        existingChips: firstPage.categoryChips,
+        existingTotalCount: firstPage.totalCount,
+      });
+      expect(String(fetchMock.mock.calls[0][0])).toBe(
+        'https://lalyvip.com/deal/api/deals?sort=newest&category=ai_credit&limit=50&offset=0&include_totals=0'
+      );
+      expect(filtered.totalCount).toBe(3350);
+      expect(filtered.categoryChips).toEqual(firstPage.categoryChips);
+
+      // Pagination (offset > 0) always appends include_totals=0
+      await fetchMoreDeals(firstPage, { lang: 'zh', category: 'ai_credit' });
+      expect(String(fetchMock.mock.calls[1][0])).toBe(
+        'https://lalyvip.com/deal/api/deals?sort=newest&category=ai_credit&limit=50&offset=50&include_totals=0'
+      );
+
+      // HTTP 429 with Retry-After cools down locally without immediately hitting network on next attempt
+      fetchMock.mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        headers: new Headers({ 'Retry-After': '3' }),
+        json: async () => ({}),
+      });
+      await expect(fetchDeals('clues', { forceRefresh: true, lang: 'zh' })).rejects.toThrow(
+        /429|频繁/
+      );
+      const callsBeforeCooldown = fetchMock.mock.calls.length;
+      await expect(fetchDeals('clues', { forceRefresh: true, lang: 'zh' })).rejects.toThrow(
+        /重试|retry/i
+      );
+      expect(fetchMock.mock.calls.length).toBe(callsBeforeCooldown);
+      await resetDealsBackoffForTest();
+
+      // Semi-static adapters omit cache:'no-store' by default, and use 'no-store' on forceRefresh: true
+      fetchMock.mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          categories: [{ id: 1, name: 'AI', slug: 'ai', sort_order: 1 }],
+          sites: [],
+          top_tags: [],
+          meta: { generated_date: '2026-11-27' },
+          cards: {},
+        }),
+      });
+      await fetchNavBootstrap({ forceRefresh: false, lang: 'zh' });
+      const navNonForcedInit = fetchMock.mock.calls.at(-1)?.[1];
+      expect(navNonForcedInit?.cache).toBeUndefined();
+
+      await fetchNavBootstrap({ forceRefresh: true, lang: 'zh' });
+      const navForcedInit = fetchMock.mock.calls.at(-1)?.[1];
+      expect(navForcedInit?.cache).toBe('no-store');
+
+      await fetchRankings({ forceRefresh: false });
+      const rankNonForcedInit = fetchMock.mock.calls.at(-1)?.[1];
+      expect(rankNonForcedInit?.cache).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+      await resetDealsBackoffForTest();
+      await storageRemove('cache:v5:deals:clues');
+      await storageRemove('cache:v2:fuli:bootstrap');
+      await storageRemove('cache:v1:rankings');
     }
   });
 

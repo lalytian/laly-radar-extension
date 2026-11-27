@@ -241,6 +241,7 @@ export const App: React.FC = () => {
   const savedScrollTopRef = useRef<number>(0);
   const authSessionRef = useRef<AuthSession | null>(null);
   const slotSeqRef = useRef(new Map<unknown, number>());
+  const dealsCluesInFlightSigRef = useRef<string | null>(null);
   const lastWakeupCheckRef = useRef<number>(0);
 
   useEffect(() => {
@@ -393,7 +394,9 @@ export const App: React.FC = () => {
     ) => {
       const seq = (slotSeqRef.current.get(setter) ?? 0) + 1;
       slotSeqRef.current.set(setter, seq);
-      setter((prev) => ({ ...prev, loading: true, error: null }));
+      setter((prev) =>
+        prev.loading && prev.error === null ? prev : { ...prev, loading: true, error: null }
+      );
       try {
         const data = await fetcher();
         if (slotSeqRef.current.get(setter) !== seq) return;
@@ -442,14 +445,18 @@ export const App: React.FC = () => {
       if (tab === 'deals') {
         const sub = (currentSubTab === 'must_grab' ? 'must_grab' : 'clues') as DealsSubTab;
         if (sub === 'clues') {
+          const alreadyFetchingSameSig =
+            dealsClues.loading && dealsCluesInFlightSigRef.current === dealsCluesQuerySig;
           const queryChanged = Boolean(
             dealsClues.data && dealsClues.data.querySignature !== dealsCluesQuerySig
           );
           if (
             forceRefresh ||
-            queryChanged ||
+            (queryChanged && !alreadyFetchingSameSig) ||
             (isSlotStale(dealsClues, DEALS_CACHE_TTL_MS) && !dealsClues.loading)
           ) {
+            const reqSig = dealsCluesQuerySig;
+            dealsCluesInFlightSigRef.current = reqSig;
             const preserveExisting =
               !queryChanged &&
               dealsClues.data &&
@@ -457,17 +464,26 @@ export const App: React.FC = () => {
               dealsClues.data.cards.length > DEALS_PAGE_SIZE
                 ? dealsClues.data
                 : null;
-            void loadSlot(setDealsClues, () =>
-              fetchDeals('clues', {
-                forceRefresh,
-                lang: targetLang,
-                sort: dealSort,
-                category: dealCategory,
-                query: debouncedDealQuery,
-                limit: DEALS_PAGE_SIZE,
-                preserveExisting,
-              })
-            );
+            void loadSlot(setDealsClues, async () => {
+              try {
+                return await fetchDeals('clues', {
+                  forceRefresh,
+                  lang: targetLang,
+                  sort: dealSort,
+                  category: dealCategory,
+                  query: debouncedDealQuery,
+                  limit: DEALS_PAGE_SIZE,
+                  includeTotals: forceRefresh ? true : undefined,
+                  existingChips: dealsClues.data?.categoryChips,
+                  existingTotalCount: dealsClues.data?.totalCount,
+                  preserveExisting,
+                });
+              } finally {
+                if (dealsCluesInFlightSigRef.current === reqSig) {
+                  dealsCluesInFlightSigRef.current = null;
+                }
+              }
+            });
           }
         } else if (
           forceRefresh ||
@@ -628,16 +644,25 @@ export const App: React.FC = () => {
   // Stable interval bound only to [prefsLoaded] so frequent slot updates never reset the timer
   useEffect(() => {
     if (!prefsLoaded) return;
+    let jitterTimer: number | null = null;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
       setClockTick((n) => n + 1);
-      const { activeTab: tab, subTabs: subs, lang: l, ensureCurrentTabLoaded: load } =
-        refreshCtxRef.current;
-      if (tab !== 'notes' && tab !== 'saved') {
-        load(tab, subs[tab], false, l);
-      }
+      if (jitterTimer !== null) window.clearTimeout(jitterTimer);
+      jitterTimer = window.setTimeout(() => {
+        jitterTimer = null;
+        if (document.visibilityState === 'hidden') return;
+        const { activeTab: tab, subTabs: subs, lang: l, ensureCurrentTabLoaded: load } =
+          refreshCtxRef.current;
+        if (tab !== 'notes' && tab !== 'saved') {
+          load(tab, subs[tab], false, l);
+        }
+      }, Math.floor(Math.random() * 5000));
     }, 60_000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      if (jitterTimer !== null) window.clearTimeout(jitterTimer);
+    };
   }, [prefsLoaded]);
 
   // Revalidate immediately when the Side Panel becomes visible, regains focus, or receives pointer entry
@@ -723,16 +748,24 @@ export const App: React.FC = () => {
     void saveUiPrefs({ langPref: nextLang });
 
     if (dealsClues.data) {
-      void loadSlot(setDealsClues, () =>
-        fetchDeals('clues', {
-          forceRefresh: false,
-          lang: nextLang,
-          sort: dealSort,
-          category: dealCategory,
-          query: debouncedDealQuery,
-          limit: DEALS_PAGE_SIZE,
-        })
-      );
+      const reqSig = dealsCluesQuerySig;
+      dealsCluesInFlightSigRef.current = reqSig;
+      void loadSlot(setDealsClues, async () => {
+        try {
+          return await fetchDeals('clues', {
+            forceRefresh: false,
+            lang: nextLang,
+            sort: dealSort,
+            category: dealCategory,
+            query: debouncedDealQuery,
+            limit: DEALS_PAGE_SIZE,
+          });
+        } finally {
+          if (dealsCluesInFlightSigRef.current === reqSig) {
+            dealsCluesInFlightSigRef.current = null;
+          }
+        }
+      });
     }
     if (dealsMustGrab.data) {
       void loadSlot(setDealsMustGrab, () =>
@@ -2126,15 +2159,17 @@ export const App: React.FC = () => {
     }
 
     const isDealsClues = activeTab === 'deals' && subTabs.deals === 'clues';
+    const isDealsCluesSynced =
+      isDealsClues && dealsClues.data?.querySignature === dealsCluesQuerySig;
     return (
       <InfiniteCardList
         lang={lang}
         cards={filteredCards}
         resetKey={`${lang}:${activeTab}:${subTabs[activeTab]}:${dealCategory}:${dealSort}:${aiBenefitKind}:${aiBoard}:${cloudKind}:${cloudStatus}:${navTag}:${blogCategory}:${blogTag}:${blogSort}:${quickFilter}`}
-        serverHasMore={isDealsClues ? Boolean(dealsClues.data?.hasMore) : false}
-        loadingMore={isDealsClues ? dealsLoadingMore : false}
-        serverTotalCount={isDealsClues ? dealsClues.data?.matchedTotal : undefined}
-        onLoadMore={isDealsClues ? () => void handleLoadMoreDeals() : undefined}
+        serverHasMore={isDealsCluesSynced ? Boolean(dealsClues.data?.hasMore) : false}
+        loadingMore={isDealsClues ? dealsLoadingMore || dealsClues.loading : false}
+        serverTotalCount={isDealsCluesSynced ? dealsClues.data?.matchedTotal : undefined}
+        onLoadMore={isDealsCluesSynced ? () => void handleLoadMoreDeals() : undefined}
         favoritedKeys={favoritedKeys}
         onToggleFavorite={(card) => void handleToggleFavoriteCard(card)}
         todayClaimedKeys={todayClaimedKeys}

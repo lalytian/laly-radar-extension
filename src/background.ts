@@ -2,11 +2,32 @@
 
 const ALARM_NAME = 'laly-radar-poll';
 const POLL_URL = 'https://lalyvip.com/deal/api/deals?must_grab=1';
-const CLUES_HEAD_URL = 'https://lalyvip.com/deal/api/deals?sort=newest&limit=1&offset=0';
+const CLUES_HEAD_URL =
+  'https://lalyvip.com/deal/api/deals?sort=newest&limit=1&offset=0&include_totals=0';
 const SEEN_KEY = 'laly_badge_seen_ids';
 const LATEST_KEY = 'laly_badge_latest_ids';
 const CLUES_HEAD_KEY = 'laly_deals_latest_head_id';
+const DEALS_BACKOFF_UNTIL_KEY = 'laly_deals_backoff_until_v1';
 const CWS_PENDING_UPDATE_KEY = 'laly_cws_pending_update_v1';
+
+function parseRetryAfterMs(raw: string | null): number {
+  const s = String(raw ?? '').trim();
+  if (!s) return 2000;
+  const secs = Number(s);
+  if (Number.isFinite(secs) && secs >= 0) {
+    return Math.max(2000, Math.min(120000, Math.ceil(secs * 1000)));
+  }
+  const ts = Date.parse(s);
+  if (!Number.isNaN(ts)) {
+    return Math.max(2000, Math.min(120000, ts - Date.now()));
+  }
+  return 2000;
+}
+
+async function setBackoffFromResponse(res: Response): Promise<void> {
+  const waitMs = parseRetryAfterMs(res.headers?.get?.('Retry-After') ?? null);
+  await chrome.storage.local.set({ [DEALS_BACKOFF_UNTIL_KEY]: Date.now() + waitMs });
+}
 
 function ensureSidePanel(): void {
   try {
@@ -35,6 +56,10 @@ async function pollMustGrab(): Promise<void> {
       signal: AbortSignal.timeout(10000),
       cache: 'no-store',
     });
+    if (res.status === 429) {
+      await setBackoffFromResponse(res);
+      return;
+    }
     if (!res.ok) return;
     const json = (await res.json()) as { deals?: Array<{ id?: string | number }> };
     const ids = Array.isArray(json.deals)
@@ -76,6 +101,10 @@ async function pollCluesHead(): Promise<void> {
       signal: AbortSignal.timeout(10000),
       cache: 'no-store',
     });
+    if (res.status === 429) {
+      await setBackoffFromResponse(res);
+      return;
+    }
     if (!res.ok) return;
     const json = (await res.json()) as {
       deals?: Array<{ id?: string | number; created_at?: string; published_at?: string | null }>;
@@ -93,6 +122,15 @@ async function pollCluesHead(): Promise<void> {
 }
 
 async function pollUpdates(): Promise<void> {
+  try {
+    const stored = await chrome.storage.local.get([DEALS_BACKOFF_UNTIL_KEY]);
+    const until = Number(stored[DEALS_BACKOFF_UNTIL_KEY] ?? 0);
+    if (Number.isFinite(until) && until > Date.now()) {
+      return;
+    }
+  } catch {
+    // Ignore storage read failure
+  }
   await Promise.allSettled([pollMustGrab(), pollCluesHead()]);
 }
 
@@ -120,7 +158,11 @@ chrome.runtime.onUpdateAvailable?.addListener((details) => {
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === ALARM_NAME) {
-    void pollUpdates();
+    // Jitter 0–5s so active clients do not hit the server on the exact same second
+    const jitterMs = Math.floor(Math.random() * 5000);
+    setTimeout(() => {
+      void pollUpdates();
+    }, jitterMs);
   }
 });
 

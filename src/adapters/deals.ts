@@ -1,9 +1,66 @@
-import { DEALS_CACHE_TTL_MS, getCached, setCached } from '../lib/cache';
+import {
+  DEALS_CACHE_TTL_MS,
+  getCached,
+  setCached,
+  storageGet,
+  storageRemove,
+  storageSet,
+} from '../lib/cache';
 import { safeUrl } from '../lib/format';
 import { pickLangText, translateDealCategory } from '../lib/i18n';
 import type { CardBadge, DealSortMode, DetailBlock, FilterChip, Lang, RadarCard } from '../types/radar';
 
 export type DealsSubTab = 'clues' | 'must_grab';
+export const DEALS_BACKOFF_UNTIL_KEY = 'laly_deals_backoff_until_v1';
+
+let dealsBackoffUntil = 0;
+
+export function parseRetryAfterMs(raw: string | null): number {
+  const s = String(raw ?? '').trim();
+  if (!s) return 2000;
+  const secs = Number(s);
+  if (Number.isFinite(secs) && secs >= 0) {
+    return Math.max(2000, Math.min(120_000, Math.ceil(secs * 1000)));
+  }
+  const ts = Date.parse(s);
+  if (!Number.isNaN(ts)) {
+    return Math.max(2000, Math.min(120_000, ts - Date.now()));
+  }
+  return 2000;
+}
+
+export async function resetDealsBackoffForTest(): Promise<void> {
+  dealsBackoffUntil = 0;
+  await storageRemove(DEALS_BACKOFF_UNTIL_KEY);
+}
+
+async function assertNotRateLimited(lang: Lang): Promise<void> {
+  const stored = await storageGet<number>(DEALS_BACKOFF_UNTIL_KEY);
+  const until = Math.max(dealsBackoffUntil, typeof stored === 'number' ? stored : 0);
+  const remainingMs = until - Date.now();
+  if (remainingMs > 0) {
+    dealsBackoffUntil = until;
+    const waitSec = Math.max(1, Math.ceil(remainingMs / 1000));
+    throw new Error(
+      lang === 'zh'
+        ? `请求过于频繁，请 ${waitSec} 秒后重试`
+        : `Rate limited; please retry in ${waitSec}s`
+    );
+  }
+}
+
+async function handleRateLimitResponse(res: Response, lang: Lang): Promise<never> {
+  const waitMs = parseRetryAfterMs(res.headers?.get?.('Retry-After') ?? null);
+  const until = Date.now() + waitMs;
+  dealsBackoffUntil = Math.max(dealsBackoffUntil, until);
+  await storageSet(DEALS_BACKOFF_UNTIL_KEY, dealsBackoffUntil);
+  const waitSec = Math.max(1, Math.ceil(waitMs / 1000));
+  throw new Error(
+    lang === 'zh'
+      ? `请求过于频繁（HTTP 429），请 ${waitSec} 秒后重试`
+      : `Rate limited (HTTP 429); retry in ${waitSec}s`
+  );
+}
 
 interface RawDeal {
   id: number | string;
@@ -360,6 +417,7 @@ function buildDealsPageUrl(
     sort: DealSortMode;
     category: string;
     query: string;
+    includeTotals: boolean;
     cacheBust: string;
   }
 ): string {
@@ -379,6 +437,9 @@ function buildDealsPageUrl(
   }
   parts.push(`limit=${opts.limit}`);
   parts.push(`offset=${opts.offset}`);
+  if (!opts.includeTotals) {
+    parts.push('include_totals=0');
+  }
   return `https://lalyvip.com/deal/api/deals?${parts.join('&')}${opts.cacheBust}`;
 }
 
@@ -389,6 +450,9 @@ export interface FetchDealsOptions {
   category?: string;
   query?: string;
   limit?: number;
+  includeTotals?: boolean;
+  existingChips?: FilterChip[];
+  existingTotalCount?: number;
   preserveExisting?: DealsResult | null;
 }
 
@@ -414,6 +478,23 @@ export async function fetchDeals(
       !cleanQuery &&
       limit === DEALS_PAGE_SIZE);
 
+  const fallbackChips =
+    opts.existingChips && opts.existingChips.length > 0
+      ? opts.existingChips
+      : opts.preserveExisting?.categoryChips;
+  const fallbackTotalCount = Math.max(
+    opts.existingTotalCount ?? 0,
+    opts.preserveExisting?.totalCount ?? 0
+  );
+  const includeTotals =
+    opts.includeTotals !== undefined
+      ? opts.includeTotals
+      : !(
+          subTab === 'clues' &&
+          !opts.forceRefresh &&
+          Boolean(fallbackChips && fallbackChips.length > 0)
+        );
+
   const cacheKey = `cache:v5:deals:${subTab}`;
   const cacheBust = opts.forceRefresh ? `&_t=${Date.now()}` : '';
   const url = buildDealsPageUrl(subTab, {
@@ -422,30 +503,49 @@ export async function fetchDeals(
     sort,
     category: cleanCategory,
     query: cleanQuery,
+    includeTotals,
     cacheBust,
   });
+
+  const cached = isDefaultCacheable
+    ? await getCached<SlimDealsPayload>(cacheKey, DEALS_CACHE_TTL_MS)
+    : null;
 
   let payload: SlimDealsPayload | null = null;
   let fetchedAt = Date.now();
 
-  if (isDefaultCacheable && !opts.forceRefresh) {
-    const cached = await getCached<SlimDealsPayload>(cacheKey, DEALS_CACHE_TTL_MS);
-    if (cached && !cached.expired) {
-      payload = cached.data;
-      fetchedAt = cached.fetchedAt;
-    }
+  if (isDefaultCacheable && !opts.forceRefresh && cached && !cached.expired) {
+    payload = cached.data;
+    fetchedAt = cached.fetchedAt;
   }
 
   if (!payload) {
+    await assertNotRateLimited(lang);
     const res = await fetch(url, {
       signal: AbortSignal.timeout(15000),
       cache: 'no-store',
     });
+    if (res.status === 429) {
+      await handleRateLimitResponse(res, lang);
+    }
     if (!res.ok) {
       throw new Error(`福利雷达接口返回 ${res.status}`);
     }
     const raw = (await res.json()) as SlimDealsPayload;
     payload = slimDealsResponse(raw);
+    if (
+      isDefaultCacheable &&
+      (!payload.totals?.by_category || Object.keys(payload.totals.by_category).length === 0) &&
+      cached?.data?.totals
+    ) {
+      payload = {
+        ...payload,
+        totals: {
+          all: payload.totals?.all ?? cached.data.totals.all,
+          by_category: cached.data.totals.by_category ?? {},
+        },
+      };
+    }
     if (isDefaultCacheable) {
       fetchedAt = await setCached(cacheKey, payload);
     }
@@ -457,7 +557,7 @@ export async function fetchDeals(
     freshCards,
     lang,
     subTab,
-    opts.preserveExisting?.categoryChips
+    fallbackChips
   );
 
   const isFilteredClues =
@@ -471,7 +571,7 @@ export async function fetchDeals(
       ? Math.max(
           payload.totals?.all ?? 0,
           !isFilteredClues ? (payload.total ?? 0) : 0,
-          opts.preserveExisting?.totalCount ?? 0,
+          fallbackTotalCount,
           freshCards.length
         )
       : freshCards.length;
@@ -522,12 +622,15 @@ export async function fetchMoreDeals(
   const cleanQuery = (opts.query ?? '').trim();
   const limit = opts.limit ?? DEALS_PAGE_SIZE;
 
+  await assertNotRateLimited(lang);
+
   const url = buildDealsPageUrl('clues', {
     offset: prev.nextOffset,
     limit,
     sort,
     category: cleanCategory,
     query: cleanQuery,
+    includeTotals: false,
     cacheBust: '',
   });
 
@@ -535,6 +638,9 @@ export async function fetchMoreDeals(
     signal: AbortSignal.timeout(15000),
     cache: 'no-store',
   });
+  if (res.status === 429) {
+    await handleRateLimitResponse(res, lang);
+  }
   if (!res.ok) {
     throw new Error(`福利雷达接口返回 ${res.status}`);
   }

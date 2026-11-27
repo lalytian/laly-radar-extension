@@ -613,12 +613,12 @@ export async function fetchAiGuide(
   if (!dataset) {
     let res = await fetch(targetUrl, {
       signal: AbortSignal.timeout(15000),
-      cache: 'no-store',
+      ...(opts.forceRefresh ? { cache: 'no-store' as const } : {}),
     });
     if (!res.ok && lang === 'en') {
       res = await fetch(defaultUrl, {
         signal: AbortSignal.timeout(15000),
-        cache: 'no-store',
+        ...(opts.forceRefresh ? { cache: 'no-store' as const } : {}),
       });
     }
     if (!res.ok) {

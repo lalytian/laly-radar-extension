@@ -211,7 +211,7 @@ export async function fetchRankings(
   if (!raw) {
     const res = await fetch(RECOMMENDATIONS_URL, {
       signal: AbortSignal.timeout(12000),
-      cache: 'no-store',
+      ...(opts.forceRefresh ? { cache: 'no-store' as const } : {}),
     });
     if (!res.ok) {
       throw new Error(`排行榜接口返回 ${res.status}`);
