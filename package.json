@@ -1,7 +1,7 @@
 {
   "name": "laly-radar-extension",
   "private": true,
-  "version": "1.0.4",
+  "version": "1.0.6",
   "type": "module",
   "description": "Laly快讯雷达站 Chrome MV3 Side Panel Extension",
   "scripts": {

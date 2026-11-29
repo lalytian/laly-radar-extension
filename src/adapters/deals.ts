@@ -8,23 +8,37 @@ import {
 } from '../lib/cache';
 import { safeUrl } from '../lib/format';
 import { pickLangText, translateDealCategory } from '../lib/i18n';
-import type { CardBadge, DealSortMode, DetailBlock, FilterChip, Lang, RadarCard } from '../types/radar';
+import { normalizePaginationMeta } from '../lib/pagination';
+import type {
+  CardBadge,
+  DealSortMode,
+  DetailBlock,
+  FilterChip,
+  Lang,
+  PaginationMeta,
+  RadarCard,
+} from '../types/radar';
 
-export type DealsSubTab = 'clues' | 'must_grab';
+export type DealsSubTab = 'clues' | 'raw' | 'must_grab';
+export type DealsFetchableSubTab = 'clues' | 'must_grab';
+export type DealQuickMode = 'all' | 'freebie' | 'social' | 'has_code';
+
+export const DEALS_DEFAULT_MIN_SCORE = 4;
+export const DEALS_CACHE_KEY_PREFIX = 'cache:v6:deals';
 export const DEALS_BACKOFF_UNTIL_KEY = 'laly_deals_backoff_until_v1';
 
 let dealsBackoffUntil = 0;
 
-export function parseRetryAfterMs(raw: string | null): number {
+export function parseRetryAfterMs(raw: string | null, maxWaitMs = 120_000): number {
   const s = String(raw ?? '').trim();
   if (!s) return 2000;
   const secs = Number(s);
   if (Number.isFinite(secs) && secs >= 0) {
-    return Math.max(2000, Math.min(120_000, Math.ceil(secs * 1000)));
+    return Math.max(2000, Math.min(maxWaitMs, Math.ceil(secs * 1000)));
   }
   const ts = Date.parse(s);
   if (!Number.isNaN(ts)) {
-    return Math.max(2000, Math.min(120_000, ts - Date.now()));
+    return Math.max(2000, Math.min(maxWaitMs, ts - Date.now()));
   }
   return 2000;
 }
@@ -99,7 +113,14 @@ interface SlimDealsPayload {
   total?: number;
   limit?: number;
   offset?: number;
+  page?: number;
+  page_size?: number;
+  total_pages?: number;
+  has_prev?: boolean;
   has_more?: boolean;
+  pagination?: PaginationMeta;
+  raw_pool_hits?: number;
+  raw_pool_total?: number;
 }
 
 export const DEALS_PAGE_SIZE = 50;
@@ -111,18 +132,36 @@ export interface DealsResult {
   matchedTotal: number;
   hasMore: boolean;
   nextOffset: number;
+  pagination: PaginationMeta;
   querySignature: string;
   fetchedAt: number;
   mustGrab: boolean;
+  subTab?: DealsFetchableSubTab;
+  rawPoolHits?: number;
+  rawPoolTotal?: number;
 }
 
 export function buildDealsQuerySignature(
-  opts: { sort?: DealSortMode; category?: string; query?: string } = {}
+  opts: {
+    sort?: DealSortMode;
+    category?: string;
+    query?: string;
+    quickMode?: DealQuickMode;
+    page?: number;
+    pageSize?: number;
+  } = {}
 ): string {
   const sort = opts.sort ?? 'newest';
   const cat = opts.category && opts.category !== 'all' ? opts.category.trim() : 'all';
   const q = (opts.query ?? '').trim().toLowerCase();
-  return `${sort}|${cat}|${q}`;
+  const quick = opts.quickMode ?? 'all';
+  const page = Math.max(1, Math.floor(opts.page ?? 1));
+  const pageSize = Math.max(1, Math.floor(opts.pageSize ?? DEALS_PAGE_SIZE));
+  const base = quick === 'all' ? `${sort}|${cat}|${q}` : `${sort}|${cat}|${q}|${quick}`;
+  if (page <= 1 && pageSize === DEALS_PAGE_SIZE) {
+    return base;
+  }
+  return `${base}|p${page}:s${pageSize}`;
 }
 
 function trimCacheText(val?: string | null, maxLen = 600): string | undefined {
@@ -139,7 +178,14 @@ function slimDealsResponse(json: SlimDealsPayload): SlimDealsPayload {
     total: typeof json.total === 'number' ? json.total : undefined,
     limit: typeof json.limit === 'number' ? json.limit : undefined,
     offset: typeof json.offset === 'number' ? json.offset : undefined,
+    page: typeof json.page === 'number' ? json.page : undefined,
+    page_size: typeof json.page_size === 'number' ? json.page_size : undefined,
+    total_pages: typeof json.total_pages === 'number' ? json.total_pages : undefined,
+    has_prev: typeof json.has_prev === 'boolean' ? json.has_prev : undefined,
     has_more: Boolean(json.has_more),
+    pagination: json.pagination,
+    raw_pool_hits: typeof json.raw_pool_hits === 'number' ? json.raw_pool_hits : undefined,
+    raw_pool_total: typeof json.raw_pool_total === 'number' ? json.raw_pool_total : undefined,
     totals: {
       all: json.totals?.all,
       by_category: json.totals?.by_category ?? {},
@@ -195,7 +241,7 @@ export function isTelegramDeal(
   return /^https?:\/\/(t\.me|telegram\.me)\//i.test(link);
 }
 
-function normalizeDealCard(d: RawDeal, subTab: DealsSubTab, lang: Lang): RadarCard {
+function normalizeDealCard(d: RawDeal, subTab: DealsFetchableSubTab, lang: Lang): RadarCard {
   const rawRecord = d as unknown as Record<string, unknown>;
   const title =
     pickLangText(rawRecord, 'title', lang) || (lang === 'zh' ? '未命名线索' : 'Untitled Deal');
@@ -328,17 +374,18 @@ function buildCategoryChips(
   payload: SlimDealsPayload,
   cards: RadarCard[],
   lang: Lang,
-  subTab: DealsSubTab,
+  subTab: DealsFetchableSubTab,
   fallbackChips?: FilterChip[]
 ): FilterChip[] {
   const counts: Record<string, number> = {};
   const byCat = payload.totals?.by_category;
+  const isCluesLike = subTab === 'clues';
 
-  if (subTab === 'clues' && byCat && Object.keys(byCat).length > 0) {
+  if (isCluesLike && byCat && Object.keys(byCat).length > 0) {
     for (const [k, v] of Object.entries(byCat)) {
       if (typeof v === 'number' && v > 0) counts[k] = v;
     }
-  } else if (subTab === 'clues' && fallbackChips && fallbackChips.length > 0) {
+  } else if (isCluesLike && fallbackChips && fallbackChips.length > 0) {
     return fallbackChips;
   } else if (cards.length > 0) {
     for (const c of cards) {
@@ -410,13 +457,17 @@ function mapSortToServerParam(sort: DealSortMode): string {
 }
 
 function buildDealsPageUrl(
-  subTab: DealsSubTab,
+  subTab: DealsFetchableSubTab,
   opts: {
     offset: number;
     limit: number;
+    page?: number;
+    pageSize?: number;
     sort: DealSortMode;
     category: string;
     query: string;
+    quickMode?: DealQuickMode;
+    minScore?: number;
     includeTotals: boolean;
     cacheBust: string;
   }
@@ -424,10 +475,28 @@ function buildDealsPageUrl(
   if (subTab === 'must_grab') {
     return `https://lalyvip.com/deal/api/deals?must_grab=1${opts.cacheBust}`;
   }
+  const pageSize = Math.max(1, Math.floor(opts.pageSize ?? opts.limit));
+  const page = Math.max(
+    1,
+    Math.floor(opts.page ?? Math.floor(opts.offset / pageSize) + 1)
+  );
+  const effOffset =
+    typeof opts.page === 'number' ? (page - 1) * pageSize : Math.max(0, Math.floor(opts.offset));
   const parts: string[] = [];
   const serverSort = mapSortToServerParam(opts.sort);
   if (serverSort) {
     parts.push(`sort=${encodeURIComponent(serverSort)}`);
+  }
+  const minScore = opts.minScore ?? DEALS_DEFAULT_MIN_SCORE;
+  if (typeof minScore === 'number' && minScore > 0) {
+    parts.push(`min_score=${minScore}`);
+  }
+  if (opts.quickMode === 'freebie') {
+    parts.push('freebie=1');
+  } else if (opts.quickMode === 'social') {
+    parts.push('direction=social');
+  } else if (opts.quickMode === 'has_code') {
+    parts.push('has_code=true');
   }
   if (opts.category && opts.category !== 'all') {
     parts.push(`category=${encodeURIComponent(opts.category)}`);
@@ -435,9 +504,11 @@ function buildDealsPageUrl(
   if (opts.query) {
     parts.push(`q=${encodeURIComponent(opts.query)}`);
   }
-  parts.push(`limit=${opts.limit}`);
-  parts.push(`offset=${opts.offset}`);
-  if (!opts.includeTotals) {
+  parts.push(`page=${page}`);
+  parts.push(`page_size=${pageSize}`);
+  parts.push(`limit=${pageSize}`);
+  parts.push(`offset=${effOffset}`);
+  if (!opts.includeTotals || page >= 2 || effOffset > 0) {
     parts.push('include_totals=0');
   }
   return `https://lalyvip.com/deal/api/deals?${parts.join('&')}${opts.cacheBust}`;
@@ -449,6 +520,10 @@ export interface FetchDealsOptions {
   sort?: DealSortMode;
   category?: string;
   query?: string;
+  quickMode?: DealQuickMode;
+  minScore?: number;
+  page?: number;
+  pageSize?: number;
   limit?: number;
   includeTotals?: boolean;
   existingChips?: FilterChip[];
@@ -457,7 +532,7 @@ export interface FetchDealsOptions {
 }
 
 export async function fetchDeals(
-  subTab: DealsSubTab,
+  subTab: DealsFetchableSubTab,
   opts: FetchDealsOptions = {}
 ): Promise<DealsResult> {
   const lang: Lang = opts.lang ?? 'zh';
@@ -465,18 +540,30 @@ export async function fetchDeals(
   const cleanCategory =
     opts.category && opts.category !== 'all' ? opts.category.trim() : 'all';
   const cleanQuery = (opts.query ?? '').trim();
-  const limit = opts.limit ?? DEALS_PAGE_SIZE;
+  const quickMode: DealQuickMode = subTab === 'clues' ? (opts.quickMode ?? 'all') : 'all';
+  const page = Math.max(1, Math.floor(opts.page ?? 1));
+  const pageSize = Math.min(
+    2000,
+    Math.max(1, Math.floor(opts.pageSize ?? opts.limit ?? DEALS_PAGE_SIZE))
+  );
+  const offset = (page - 1) * pageSize;
   const querySignature = buildDealsQuerySignature({
     sort,
     category: cleanCategory,
     query: cleanQuery,
+    quickMode,
+    page,
+    pageSize,
   });
   const isDefaultCacheable =
     subTab === 'must_grab' ||
-    (sort === 'newest' &&
+    (subTab === 'clues' &&
+      page === 1 &&
+      pageSize === DEALS_PAGE_SIZE &&
+      sort === 'newest' &&
       cleanCategory === 'all' &&
       !cleanQuery &&
-      limit === DEALS_PAGE_SIZE);
+      quickMode === 'all');
 
   const fallbackChips =
     opts.existingChips && opts.existingChips.length > 0
@@ -486,23 +573,27 @@ export async function fetchDeals(
     opts.existingTotalCount ?? 0,
     opts.preserveExisting?.totalCount ?? 0
   );
+  const isCluesLike = subTab === 'clues';
   const includeTotals =
     opts.includeTotals !== undefined
       ? opts.includeTotals
       : !(
-          subTab === 'clues' &&
-          !opts.forceRefresh &&
-          Boolean(fallbackChips && fallbackChips.length > 0)
+          isCluesLike &&
+          ((page >= 2) || (!opts.forceRefresh && Boolean(fallbackChips && fallbackChips.length > 0)))
         );
 
-  const cacheKey = `cache:v5:deals:${subTab}`;
+  const cacheKey = `${DEALS_CACHE_KEY_PREFIX}:${subTab}`;
   const cacheBust = opts.forceRefresh ? `&_t=${Date.now()}` : '';
   const url = buildDealsPageUrl(subTab, {
-    offset: 0,
-    limit,
+    offset,
+    limit: pageSize,
+    page,
+    pageSize,
     sort,
     category: cleanCategory,
     query: cleanQuery,
+    quickMode,
+    minScore: opts.minScore,
     includeTotals,
     cacheBust,
   });
@@ -561,25 +652,25 @@ export async function fetchDeals(
   );
 
   const isFilteredClues =
-    subTab === 'clues' && (cleanCategory !== 'all' || Boolean(cleanQuery));
-  const matchedTotal =
-    subTab === 'clues'
-      ? Math.max(payload.total ?? 0, freshCards.length)
-      : freshCards.length;
-  const totalCount =
-    subTab === 'clues'
-      ? Math.max(
-          payload.totals?.all ?? 0,
-          !isFilteredClues ? (payload.total ?? 0) : 0,
-          fallbackTotalCount,
-          freshCards.length
-        )
-      : freshCards.length;
+    isCluesLike &&
+    (cleanCategory !== 'all' || Boolean(cleanQuery) || quickMode !== 'all');
+  const matchedTotal = isCluesLike
+    ? Math.max(payload.total ?? 0, freshCards.length)
+    : freshCards.length;
+  const totalCount = isCluesLike
+    ? Math.max(
+        payload.totals?.all ?? 0,
+        !isFilteredClues ? (payload.total ?? 0) : 0,
+        fallbackTotalCount,
+        freshCards.length
+      )
+    : freshCards.length;
 
   let mergedCards = freshCards;
-  let nextOffset = freshCards.length;
+  let nextOffset = offset + freshCards.length;
   if (
-    subTab === 'clues' &&
+    isCluesLike &&
+    page === 1 &&
     opts.preserveExisting &&
     opts.preserveExisting.querySignature === querySignature &&
     opts.preserveExisting.cards.length > freshCards.length
@@ -588,48 +679,75 @@ export async function fetchDeals(
     mergedCards = [
       ...freshCards,
       ...opts.preserveExisting.cards.filter((c) => !seenIds.has(c.id)),
-    ];
+    ].slice(0, 500);
     nextOffset = Math.max(opts.preserveExisting.nextOffset, mergedCards.length);
   }
 
   const hasMore =
-    subTab === 'clues' &&
+    isCluesLike &&
     (mergedCards.length > freshCards.length
       ? mergedCards.length < matchedTotal
-      : Boolean(payload.has_more) || mergedCards.length < matchedTotal);
+      : Boolean(payload.has_more) || offset + freshCards.length < matchedTotal);
+
+  const resolvedMatchedTotal =
+    page > 1 ? matchedTotal : Math.max(matchedTotal, mergedCards.length);
+  const pagination = normalizePaginationMeta({
+    pagination: payload.pagination,
+    page: payload.page,
+    page_size: payload.page_size,
+    total: isCluesLike ? resolvedMatchedTotal : freshCards.length,
+    total_pages: payload.total_pages,
+    limit: payload.limit,
+    offset: payload.offset ?? offset,
+    has_prev: payload.has_prev ?? page > 1,
+    has_more: hasMore,
+    requestedPage: page,
+    requestedPageSize: pageSize,
+    itemCount: freshCards.length,
+  });
 
   return {
     cards: mergedCards,
     categoryChips,
     totalCount,
-    matchedTotal: Math.max(matchedTotal, mergedCards.length),
-    hasMore,
+    matchedTotal: resolvedMatchedTotal,
+    hasMore: pagination.has_more,
     nextOffset,
+    pagination,
     querySignature,
     fetchedAt,
     mustGrab: Boolean(payload.must_grab) || subTab === 'must_grab',
+    subTab,
+    rawPoolHits: payload.raw_pool_hits,
+    rawPoolTotal: payload.raw_pool_total,
   };
 }
 
 export async function fetchMoreDeals(
   prev: DealsResult,
-  opts: Omit<FetchDealsOptions, 'forceRefresh' | 'preserveExisting'> = {}
+  opts: Omit<FetchDealsOptions, 'forceRefresh' | 'preserveExisting'> & {
+    subTab?: DealsFetchableSubTab;
+  } = {}
 ): Promise<DealsResult> {
+  const subTab: DealsFetchableSubTab = opts.subTab ?? prev.subTab ?? 'clues';
   const lang: Lang = opts.lang ?? 'zh';
   const sort: DealSortMode = opts.sort ?? 'newest';
   const cleanCategory =
     opts.category && opts.category !== 'all' ? opts.category.trim() : 'all';
   const cleanQuery = (opts.query ?? '').trim();
+  const quickMode: DealQuickMode = subTab === 'clues' ? (opts.quickMode ?? 'all') : 'all';
   const limit = opts.limit ?? DEALS_PAGE_SIZE;
 
   await assertNotRateLimited(lang);
 
-  const url = buildDealsPageUrl('clues', {
+  const url = buildDealsPageUrl(subTab, {
     offset: prev.nextOffset,
     limit,
     sort,
     category: cleanCategory,
     query: cleanQuery,
+    quickMode,
+    minScore: opts.minScore,
     includeTotals: false,
     cacheBust: '',
   });
@@ -647,14 +765,15 @@ export async function fetchMoreDeals(
   const raw = (await res.json()) as SlimDealsPayload;
   const pagePayload = slimDealsResponse(raw);
   const fetchedAt = Date.now();
-  const pageCards = pagePayload.deals.map((d) => normalizeDealCard(d, 'clues', lang));
+  const pageCards = pagePayload.deals.map((d) => normalizeDealCard(d, subTab, lang));
 
   const seenIds = new Set(prev.cards.map((c) => c.id));
   const appended = pageCards.filter((c) => !seenIds.has(c.id));
   const mergedCards = [...prev.cards, ...appended];
   const nextOffset = prev.nextOffset + pageCards.length;
 
-  const isFiltered = cleanCategory !== 'all' || Boolean(cleanQuery);
+  const isFiltered =
+    cleanCategory !== 'all' || Boolean(cleanQuery) || quickMode !== 'all';
   const matchedTotal = Math.max(
     pagePayload.total ?? prev.matchedTotal,
     mergedCards.length
@@ -669,21 +788,39 @@ export async function fetchMoreDeals(
     pageCards.length > 0 &&
     (Boolean(pagePayload.has_more) || mergedCards.length < matchedTotal);
 
+  const pagination = normalizePaginationMeta({
+    pagination: pagePayload.pagination,
+    page: Math.max(1, Math.floor(prev.nextOffset / limit) + 1),
+    page_size: limit,
+    total: matchedTotal,
+    limit,
+    offset: prev.nextOffset,
+    has_prev: prev.nextOffset > 0,
+    has_more: hasMore,
+    requestedPage: Math.max(1, Math.floor(prev.nextOffset / limit) + 1),
+    requestedPageSize: limit,
+    itemCount: pageCards.length,
+  });
+
   return {
     cards: mergedCards,
     categoryChips: buildCategoryChips(
       pagePayload,
       mergedCards,
       lang,
-      'clues',
+      subTab,
       prev.categoryChips
     ),
     totalCount,
     matchedTotal,
     hasMore,
     nextOffset,
+    pagination,
     querySignature: prev.querySignature,
     fetchedAt,
     mustGrab: false,
+    subTab,
+    rawPoolHits: pagePayload.raw_pool_hits ?? prev.rawPoolHits,
+    rawPoolTotal: pagePayload.raw_pool_total ?? prev.rawPoolTotal,
   };
 }

@@ -3,14 +3,39 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  buildDealsQuerySignature,
+  DEALS_DEFAULT_MIN_SCORE,
   fetchDeals,
   fetchMoreDeals,
   resetDealsBackoffForTest,
   sortDealCards,
 } from '../src/adapters/deals';
+import {
+  buildRawPoolUrl,
+  clampRawPoolQuery,
+  fetchMoreRawPool,
+  fetchRawPool,
+  RAW_POOL_DEFAULT_CACHE_KEY,
+  RawPoolRateLimitError,
+  resetRawPoolCachesForTest,
+} from '../src/adapters/rawPool';
 import { collectBenefits, fetchAiGuide } from '../src/adapters/aiGuide';
 import { fetchCloudProviders } from '../src/adapters/cloudProviders';
 import { fetchNavBootstrap } from '../src/adapters/navBootstrap';
+import {
+  buildGoBoardSignature,
+  fetchGoBoard,
+  fetchGoMeta,
+  fetchMoreGoBoard,
+  GoSearchRateLimitError,
+  matchesNavTokens,
+  mergeNavSearchResults,
+  normalizeUrlForDedup,
+  resetGoNavCachesForTest,
+  resolveGoIconUrl,
+  searchGoNav,
+  tokenizeNavQuery,
+} from '../src/adapters/goNav';
 import {
   fetchGithubTrending,
   pollSubmissionStatus,
@@ -27,6 +52,7 @@ import {
   DEALS_CACHE_TTL_MS,
   getCached,
   getTabCacheTtlMs,
+  loadUiPrefs,
   purgeLegacyCaches,
   storageGet,
   storageRemove,
@@ -58,7 +84,15 @@ import {
   getDeterministicBrandColor,
   matchBuiltinVendor,
 } from '../src/lib/vendorIcons';
-import { formatFuliDescription, translateFuliTag } from '../src/lib/i18n';
+import { formatLocalDateTime, formatRelativeTime } from '../src/lib/format';
+import {
+  formatFuliDescription,
+  hasChinese,
+  isValidZhTranslation,
+  pickLangText,
+  translateFuliTag,
+} from '../src/lib/i18n';
+import { buildPageItems, normalizePaginationMeta } from '../src/lib/pagination';
 import {
   createBlankNote,
   deriveNoteTabLabel,
@@ -555,6 +589,8 @@ describe('Six live source adapters', () => {
     expect(firstTs).toBeGreaterThanOrEqual(lastTs);
 
     // Unit test verifying newest beats higher-score older deals, while score mode flips order
+    const soonExp = new Date(Date.now() + 2 * 86400_000).toISOString();
+    const laterExp = new Date(Date.now() + 5 * 86400_000).toISOString();
     const mockDeals: RadarCard[] = [
       {
         id: 'deal:clues:1',
@@ -562,7 +598,7 @@ describe('Six live source adapters', () => {
         badges: [],
         score: 9.5,
         createdAt: '2026-11-10T00:00:00Z',
-        expiresAt: '2026-12-01T00:00:00Z',
+        expiresAt: laterExp,
         filterKeys: {},
         searchText: 'old',
       },
@@ -572,7 +608,7 @@ describe('Six live source adapters', () => {
         badges: [],
         score: 5.0,
         createdAt: '2026-11-26T08:00:00Z',
-        expiresAt: '2026-11-28T00:00:00Z',
+        expiresAt: soonExp,
         filterKeys: {},
         searchText: 'new',
       },
@@ -808,7 +844,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
     expect(getTabCacheTtlMs('ai-cn')).toBe(1_800_000);
     expect(getTabCacheTtlMs('nav')).toBe(1_800_000);
 
-    await storageSet('cache:v5:deals:clues', {
+    await storageSet('cache:v6:deals:clues', {
       fetchedAt: Date.now() - (DEALS_CACHE_TTL_MS + 60_000),
       data: {
         must_grab: false,
@@ -834,33 +870,33 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       const res = await fetchDeals('clues', { forceRefresh: false, lang: 'zh' });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(fetchMock.mock.calls[0][0]).toBe(
-        'https://lalyvip.com/deal/api/deals?sort=newest&limit=50&offset=0'
+        `https://lalyvip.com/deal/api/deals?sort=newest&min_score=${DEALS_DEFAULT_MIN_SCORE}&page=1&page_size=50&limit=50&offset=0`
       );
       expect(fetchMock.mock.calls[0][1]?.cache).toBe('no-store');
       expect(res.cards[0].title).toBe('Fresh newest deal');
     } finally {
       vi.unstubAllGlobals();
-      await storageRemove('cache:v5:deals:clues');
+      await storageRemove('cache:v6:deals:clues');
     }
   });
 
-  it('purges legacy cache:v1-v4 keys without touching user data, preserves scrolled pages on head refresh, and appends cache-buster on forceRefresh', async () => {
-    await storageSet('cache:v2:deals:clues', { obsolete: true });
+  it('purges legacy cache:v1-v5 keys without touching user data, preserves scrolled pages on head refresh, and appends cache-buster on forceRefresh', async () => {
     await storageSet('cache:v4:deals:clues', { obsolete: true });
-    await storageSet('cache:v5:deals:clues', {
+    await storageSet('cache:v5:deals:clues', { obsolete: true });
+    await storageSet('cache:v6:deals:clues', {
       fetchedAt: Date.now(),
-      data: { must_grab: false, totals: { all: 1 }, deals: [{ id: 101, title: 'Cached v5 deal' }] },
+      data: { must_grab: false, totals: { all: 1 }, deals: [{ id: 101, title: 'Cached v6 deal' }] },
     });
     await storageSet('laly_radar_notes_v1', [{ id: 'keep-me' }]);
 
     await purgeLegacyCaches();
 
-    const storedV2 = await getCached('cache:v2:deals:clues', DEALS_CACHE_TTL_MS);
     const storedV4 = await getCached('cache:v4:deals:clues', DEALS_CACHE_TTL_MS);
-    const cachedV5 = await getCached('cache:v5:deals:clues', DEALS_CACHE_TTL_MS);
-    expect(storedV2).toBeNull();
+    const storedV5 = await getCached('cache:v5:deals:clues', DEALS_CACHE_TTL_MS);
+    const cachedV6 = await getCached('cache:v6:deals:clues', DEALS_CACHE_TTL_MS);
     expect(storedV4).toBeNull();
-    expect(cachedV5?.data).toBeTruthy();
+    expect(storedV5).toBeNull();
+    expect(cachedV6?.data).toBeTruthy();
     expect(await storageGet<Array<{ id: string }>>('laly_radar_notes_v1')).toEqual([
       { id: 'keep-me' },
     ]);
@@ -880,7 +916,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       const res = await fetchDeals('clues', { forceRefresh: true, lang: 'zh' });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(String(fetchMock.mock.calls[0][0])).toMatch(
-        /^https:\/\/lalyvip\.com\/deal\/api\/deals\?sort=newest&limit=50&offset=0&_t=\d+$/
+        /^https:\/\/lalyvip\.com\/deal\/api\/deals\?sort=newest&min_score=4&page=1&page_size=50&limit=50&offset=0&_t=\d+$/
       );
       expect(fetchMock.mock.calls[0][1]?.cache).toBe('no-store');
       expect(res.cards[0].title).toBe('Force refreshed deal');
@@ -910,7 +946,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       expect(merged.nextOffset).toBe(100);
     } finally {
       vi.unstubAllGlobals();
-      await storageRemove('cache:v5:deals:clues');
+      await storageRemove('cache:v6:deals:clues');
       await storageRemove('laly_radar_notes_v1');
     }
   });
@@ -935,6 +971,19 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       matchedTotal: 716,
       hasMore: true,
       nextOffset: 50,
+      pagination: {
+        page: 1,
+        page_size: 50,
+        total: 716,
+        total_pages: 15,
+        offset: 0,
+        has_prev: false,
+        has_more: true,
+        has_next: true,
+        next_cursor: null,
+        max_jump_page: null,
+        mode: 'offset' as const,
+      },
       querySignature: 'newest|ai_credit|',
       fetchedAt: Date.now(),
       mustGrab: false,
@@ -970,7 +1019,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
         existingTotalCount: firstPage.totalCount,
       });
       expect(String(fetchMock.mock.calls[0][0])).toBe(
-        'https://lalyvip.com/deal/api/deals?sort=newest&category=ai_credit&limit=50&offset=0&include_totals=0'
+        'https://lalyvip.com/deal/api/deals?sort=newest&min_score=4&category=ai_credit&page=1&page_size=50&limit=50&offset=0&include_totals=0'
       );
       expect(filtered.totalCount).toBe(3350);
       expect(filtered.categoryChips).toEqual(firstPage.categoryChips);
@@ -978,7 +1027,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       // Pagination (offset > 0) always appends include_totals=0
       await fetchMoreDeals(firstPage, { lang: 'zh', category: 'ai_credit' });
       expect(String(fetchMock.mock.calls[1][0])).toBe(
-        'https://lalyvip.com/deal/api/deals?sort=newest&category=ai_credit&limit=50&offset=50&include_totals=0'
+        'https://lalyvip.com/deal/api/deals?sort=newest&min_score=4&category=ai_credit&page=2&page_size=50&limit=50&offset=50&include_totals=0'
       );
 
       // HTTP 429 with Retry-After cools down locally without immediately hitting network on next attempt
@@ -1025,7 +1074,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
     } finally {
       vi.unstubAllGlobals();
       await resetDealsBackoffForTest();
-      await storageRemove('cache:v5:deals:clues');
+      await storageRemove('cache:v6:deals:clues');
       await storageRemove('cache:v2:fuli:bootstrap');
       await storageRemove('cache:v1:rankings');
     }
@@ -1093,7 +1142,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       expect(tgOkEn?.warningText).toContain('Telegram social channel');
     } finally {
       vi.unstubAllGlobals();
-      await storageRemove('cache:v4:deals:clues');
+      await storageRemove('cache:v6:deals:clues');
     }
   });
 });
@@ -1538,4 +1587,807 @@ describe('Extension update notifications', () => {
       await storageRemove(UPDATE_DISMISSED_KEY);
     }
   });
+});
+
+describe('laly-go full navigation directory & federated search', () => {
+  it('resolves go relative icons, normalizes URLs, tokenizes glued CN/EN queries, and deduplicates merged hits', () => {
+    expect(resolveGoIconUrl('/assets/icons/www.vyprvpn.com.png')).toBe(
+      'https://lalyvip.com/go/assets/icons/www.vyprvpn.com.png'
+    );
+    expect(resolveGoIconUrl('/go/assets/icons/foo.png')).toBe(
+      'https://lalyvip.com/go/assets/icons/foo.png'
+    );
+    expect(resolveGoIconUrl('assets/icons/bar.png')).toBe(
+      'https://lalyvip.com/go/assets/icons/bar.png'
+    );
+    expect(resolveGoIconUrl('https://cdn.example.com/a.png')).toBe('https://cdn.example.com/a.png');
+    expect(resolveGoIconUrl('')).toBeUndefined();
+
+    expect(normalizeUrlForDedup('https://www.VyprVPN.com/zh/')).toBe('vyprvpn.com/zh');
+    expect(normalizeUrlForDedup('http://vyprvpn.com/zh')).toBe('vyprvpn.com/zh');
+
+    expect(tokenizeNavQuery('付费vpn')).toEqual(['付费', 'vpn']);
+    expect(tokenizeNavQuery('付费 vpn')).toEqual(['付费', 'vpn']);
+    expect(tokenizeNavQuery('VPN')).toEqual(['vpn']);
+    expect(matchesNavTokens('ExpressVPN 商业付费 工具', '付费vpn')).toBe(true);
+    expect(matchesNavTokens('某某加速器 商业付费 工具', '付费vpn')).toBe(false);
+    expect(buildGoBoardSignature('vpn', 'all', '免费 VPN 与加速器')).toBe(
+      'vpn|all|免费 VPN 与加速器'
+    );
+
+    const fuliCards: RadarCard[] = [
+      {
+        id: 'nav:1',
+        title: 'Opera Neon',
+        badges: [{ text: '浏览器', tone: 'accent' }],
+        summary: '内置免费 VPN 与智能助手的浏览器',
+        url: 'https://www.operaneon.com/',
+        filterKeys: { tags: ['vpn'] },
+        searchText: 'opera neon vpn',
+      },
+      {
+        id: 'nav:2',
+        title: 'Windscribe',
+        badges: [{ text: '隐私工具', tone: 'accent' }],
+        summary: '',
+        url: 'https://windscribe.com',
+        filterKeys: {},
+        searchText: 'windscribe vpn',
+      },
+    ];
+    const goCards: RadarCard[] = [
+      {
+        id: 'go:10',
+        title: 'Opera Neon (Go)',
+        badges: [{ text: '浏览器', tone: 'accent' }],
+        summary: '简单介绍',
+        url: 'https://operaneon.com',
+        iconUrl: 'https://lalyvip.com/go/assets/icons/operaneon.com.png',
+        filterKeys: { category: 'browser', boards: ['browser'], kind: 'go' },
+        searchText: 'opera neon',
+      },
+      {
+        id: 'go:11',
+        title: 'Windscribe VPN',
+        badges: [{ text: '免费 VPN 与加速器', tone: 'accent' }],
+        summary: '每月赠送 10GB 流量的老牌免费 VPN 服务，支持多端客户端。',
+        url: 'https://www.windscribe.com/',
+        iconUrl: 'https://lalyvip.com/go/assets/icons/windscribe.com.png',
+        filterKeys: { category: 'vpn', boards: ['vpn'], kind: 'go' },
+        searchText: 'windscribe vpn',
+      },
+      {
+        id: 'go:12',
+        title: 'VyprVPN',
+        badges: [{ text: 'VPN 与加速器', tone: 'accent' }],
+        summary: '提供网络加密与隐私保护的VPN服务',
+        url: 'https://www.vyprvpn.com/zh',
+        iconUrl: 'https://lalyvip.com/go/assets/icons/www.vyprvpn.com.png',
+        filterKeys: { category: 'vpn', boards: ['vpn'], kind: 'go' },
+        searchText: 'vyprvpn vpn',
+      },
+    ];
+
+    const merged = mergeNavSearchResults(fuliCards, goCards, 'zh');
+    // Opera Neon stays in fuliCards (richer existing fuli summary) and receives fallback iconUrl
+    // Windscribe prefers goCards because fuli summary was empty
+    expect(merged.fuliCards.map((c) => c.id)).toEqual(['nav:1']);
+    expect(merged.fuliCards[0].iconUrl).toBe('https://lalyvip.com/go/assets/icons/operaneon.com.png');
+    expect(merged.fuliCards[0].badges[0].text).toBe('福利');
+    expect(merged.goCards.map((c) => c.id)).toEqual(['go:11', 'go:12']);
+    expect(merged.goCards[0].badges.map((b) => b.text)).toContain('全量');
+    expect(merged.goCards[0].badges.map((b) => b.text)).toContain('免费 VPN 与加速器');
+    expect(merged.totalCount).toBe(3);
+  });
+
+  it('uses credentials:omit, storage caching, 60s search cache, AbortSignal, and 429 cooldown', async () => {
+    resetGoNavCachesForTest();
+    await storageRemove('cache:v1:go:meta');
+    await storageRemove('cache:v1:go:board:vpn:*:*');
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          boards: [{ slug: 'vpn', name: 'VPN / 加速器', count: 71, has_two_tier: false }],
+          stats: { active_total: 4303 },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          slug: 'vpn',
+          page: 1,
+          limit: 2,
+          total: 3,
+          has_more: true,
+          items: [
+            {
+              id: 101,
+              board_slug: 'vpn',
+              group_name: 'VPN 与加速器',
+              name: 'ExpressVPN',
+              url: 'https://www.expressvpn.com/',
+              desc: '高速 VPN',
+              icon_url: '/assets/icons/www.expressvpn.com.png',
+            },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          slug: 'vpn',
+          page: 2,
+          limit: 2,
+          total: 3,
+          has_more: false,
+          items: [
+            {
+              id: 102,
+              board_slug: 'vpn',
+              group_name: '免费 VPN 与加速器',
+              name: 'ProtonVPN',
+              url: 'https://protonvpn.com/',
+              desc: '免费版不限流量',
+              icon_url: '/assets/icons/protonvpn.com.png',
+            },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          q: 'vpn',
+          board: null,
+          count: 1,
+          items: [
+            {
+              id: 101,
+              board_slug: 'vpn',
+              group_name: 'VPN 与加速器',
+              name: 'ExpressVPN',
+              url: 'https://www.expressvpn.com/',
+              icon_url: '/assets/icons/www.expressvpn.com.png',
+            },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        headers: new Headers({ 'Retry-After': '3' }),
+        json: async () => ({}),
+      });
+
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const meta = await fetchGoMeta({ forceRefresh: false });
+      expect(meta.activeTotal).toBe(4303);
+      expect(fetchMock.mock.calls[0][1]?.credentials).toBe('omit');
+
+      // Second meta read should hit chrome.storage.local cache with zero extra fetches
+      const metaCached = await fetchGoMeta({ forceRefresh: false });
+      expect(metaCached.activeTotal).toBe(4303);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const page1 = await fetchGoBoard('vpn', { limit: 2, lang: 'zh' });
+      expect(page1.cards[0].iconUrl).toBe('https://lalyvip.com/go/assets/icons/www.expressvpn.com.png');
+      expect(fetchMock.mock.calls[1][1]?.credentials).toBe('omit');
+
+      const page2 = await fetchMoreGoBoard(page1, { lang: 'zh' });
+      expect(page2.cards.map((c) => c.title)).toEqual(['ExpressVPN', 'ProtonVPN']);
+      expect(page2.hasMore).toBe(false);
+
+      const searchHit1 = await searchGoNav('vpn', { lang: 'zh' });
+      expect(searchHit1.fromCache).toBe(false);
+      expect(searchHit1.cards[0].iconUrl).toBe(
+        'https://lalyvip.com/go/assets/icons/www.expressvpn.com.png'
+      );
+      expect(fetchMock.mock.calls[3][1]?.credentials).toBe('omit');
+
+      // Within 60s TTL: memory cache hit with zero extra fetch
+      const searchHit2 = await searchGoNav('VPN', { lang: 'zh' });
+      expect(searchHit2.fromCache).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+
+      // 429 triggers GoSearchRateLimitError and enforces local cooldown
+      await expect(searchGoNav('proxy')).rejects.toBeInstanceOf(GoSearchRateLimitError);
+      await expect(searchGoNav('sms')).rejects.toBeInstanceOf(GoSearchRateLimitError);
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.unstubAllGlobals();
+      resetGoNavCachesForTest();
+      await storageRemove('cache:v1:go:meta');
+      await storageRemove('cache:v1:go:board:vpn:*:*');
+    }
+  });
+
+  it('verifies live /go/api/meta, /go/api/boards/vpn, and /go/api/search acceptance queries', async () => {
+    resetGoNavCachesForTest();
+    await storageRemove('cache:v1:go:meta');
+    await storageRemove('cache:v1:go:board:vpn:*:*');
+
+    const meta = await fetchGoMeta({ forceRefresh: true });
+    expect(meta.boards.length).toBeGreaterThanOrEqual(12);
+    expect(meta.activeTotal).toBeGreaterThan(4000);
+    for (const slug of ['vpn', 'proxy', 'sms', 'vcard']) {
+      expect(meta.boards.some((b) => b.slug === slug)).toBe(true);
+    }
+
+    const vpnBoard = await fetchGoBoard('vpn', { limit: 24, forceRefresh: true, lang: 'zh' });
+    expect(vpnBoard.total).toBeGreaterThan(20);
+    expect(vpnBoard.cards.length).toBeGreaterThan(0);
+    for (const card of vpnBoard.cards) {
+      if (card.iconUrl) {
+        expect(card.iconUrl.startsWith('https://lalyvip.com/assets/icons/')).toBe(false);
+        expect(card.iconUrl.startsWith('https://lalyvip.com/go/assets/icons/')).toBe(true);
+      }
+    }
+
+    const vpnRes = await searchGoNav('VPN', { limit: 50, bypassCache: true });
+    const vpnTitles = vpnRes.cards.map((c) => c.title);
+    expect(
+      ['VyprVPN', 'ExpressVPN', 'NordVPN', 'CyberGhost VPN', 'ProtonVPN'].filter((n) =>
+        vpnTitles.includes(n)
+      ).length
+    ).toBeGreaterThanOrEqual(4);
+
+    const paidRes1 = await searchGoNav('付费vpn', { limit: 50, bypassCache: true });
+    const paidRes2 = await searchGoNav('付费 vpn', { limit: 50, bypassCache: true });
+    expect(paidRes1.cards.some((c) => /ExpressVPN|NordVPN|VyprVPN/i.test(c.title))).toBe(true);
+    expect(paidRes2.cards.some((c) => /ExpressVPN|NordVPN|VyprVPN/i.test(c.title))).toBe(true);
+    expect(paidRes1.cards.every((c) => c.categoryName !== '免费 VPN 与加速器')).toBe(true);
+
+    const freeRes = await searchGoNav('免费vpn', { limit: 50, bypassCache: true });
+    expect(
+      freeRes.cards.filter((c) => /Windscribe|ProtonVPN|VPN Gate|Hide\.me|Lantern/i.test(c.title))
+        .length
+    ).toBeGreaterThanOrEqual(2);
+
+    const [proxyRes, smsRes, vcardRes] = await Promise.all([
+      searchGoNav('住宅代理', { limit: 20, bypassCache: true }),
+      searchGoNav('接码', { limit: 20, bypassCache: true }),
+      searchGoNav('虚拟卡', { limit: 20, bypassCache: true }),
+    ]);
+    expect(proxyRes.cards.length).toBeGreaterThan(0);
+    expect(smsRes.cards.length).toBeGreaterThan(0);
+    expect(vcardRes.cards.length).toBeGreaterThan(0);
+
+    resetGoNavCachesForTest();
+    await storageRemove('cache:v1:go:meta');
+    await storageRemove('cache:v1:go:board:vpn:*:*');
+  }, 30000);
+});
+
+describe('Upgraded deals contract & public /deal/api/raw-pool adapter', () => {
+  it('sends min_score=4, quickMode filters, and clamps/caches/paginates raw-pool cleanly while migrating retired hot subTab', async () => {
+    await resetDealsBackoffForTest();
+    await resetRawPoolCachesForTest();
+    await storageSet('laly_radar_ui_prefs', {
+      activeTab: 'deals',
+      activeSubTabs: { deals: 'hot' },
+    });
+    const migrated = await loadUiPrefs();
+    expect(migrated.activeSubTabs.deals).toBe('clues');
+    await storageRemove('laly_radar_ui_prefs');
+
+    expect(clampRawPoolQuery(`  ${'x'.repeat(95)} `).length).toBe(80);
+    expect(
+      buildRawPoolUrl({
+        query: 'claude -spam',
+        stage: 'raw_only',
+        channel: 'x',
+        hours: 72,
+        cursor: '1795956521:65131',
+      })
+    ).toBe(
+      'https://lalyvip.com/deal/api/raw-pool?page_size=50&limit=50&lang=zh&q=claude+-spam&stage=raw_only&channel=x&hours=72&cursor=1795956521%3A65131'
+    );
+    expect(buildRawPoolUrl({ page: 3, pageSize: 50 })).toBe(
+      'https://lalyvip.com/deal/api/raw-pool?page_size=50&limit=50&lang=zh&page=3&offset=100'
+    );
+    expect(buildRawPoolUrl({ page: 102, pageSize: 50, cursor: '1795950000:5000' })).toBe(
+      'https://lalyvip.com/deal/api/raw-pool?page_size=50&limit=50&lang=zh&page=102&cursor=1795950000%3A5000'
+    );
+    expect(
+      buildDealsQuerySignature({ sort: 'newest', category: 'all', query: 'claude', quickMode: 'freebie' })
+    ).toBe('newest|all|claude|freebie');
+    expect(
+      buildDealsQuerySignature({
+        sort: 'newest',
+        category: 'all',
+        query: 'claude',
+        quickMode: 'freebie',
+        page: 2,
+        pageSize: 20,
+      })
+    ).toBe('newest|all|claude|freebie|p2:s20');
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          must_grab: false,
+          total: 12,
+          has_more: false,
+          raw_pool_hits: 345,
+          raw_pool_total: 65296,
+          totals: { all: 2600 },
+          deals: [{ id: 1, title: 'Claude Freebie', freebie: 1, category: 'ai_credit', created_at: '2026-11-29T10:00:00Z' }],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          ok: true,
+          ready: true,
+          meta: { total: 65296, raw_only_total: 52000, refined_total: 13296 },
+          total: 65296,
+          limit: 30,
+          next_cursor: '1795950000:100',
+          has_more: true,
+          highlight_terms: ['claude'],
+          items: [
+            {
+              id: 500,
+              signal_id: 9001,
+              created_ts: 1795953600,
+              channel: 'tg',
+              source_name: 'tg_ai',
+              title: 'TG Raw Claude Drop',
+              summary: 'Details inside',
+              url: 'https://t.me/example/1',
+              has_deal_signal: true,
+              stage: 'raw_only',
+            },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          ok: true,
+          ready: true,
+          meta: { total: 65296 },
+          total: 65296,
+          limit: 30,
+          next_cursor: null,
+          has_more: false,
+          items: [
+            {
+              id: 501,
+              signal_id: 9002,
+              created_at: '2026-11-29T11:50:00Z',
+              channel: 'x',
+              source_name: 'x_ai',
+              title: 'X Raw Claude Page 2',
+              url: 'https://x.com/i/web/status/1',
+              has_deal_signal: false,
+              stage: 'refined',
+              refined_score: 6.5,
+              refined_category: 'ai_credit',
+            },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        headers: new Headers({ 'Retry-After': '10' }),
+        json: async () => ({}),
+      });
+
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const cluesRes = await fetchDeals('clues', {
+        query: 'claude',
+        quickMode: 'freebie',
+        forceRefresh: true,
+        lang: 'zh',
+      });
+      expect(String(fetchMock.mock.calls[0][0])).toContain(
+        'sort=newest&min_score=4&freebie=1&q=claude&page=1&page_size=50&limit=50&offset=0'
+      );
+      expect(cluesRes.rawPoolHits).toBe(345);
+      expect(cluesRes.rawPoolTotal).toBe(65296);
+
+      const rawPage1 = await fetchRawPool({ forceRefresh: false, lang: 'zh' });
+      expect(fetchMock.mock.calls[1][1]?.credentials).toBe('omit');
+      expect(rawPage1.cards[0].badges.map((b) => b.text)).toContain('TG社媒·需核验');
+      expect(rawPage1.cards[0].createdAt).toBe(new Date(1795953600 * 1000).toISOString());
+      expect(rawPage1.cards[0].detailBlocks?.some((b) => b.label === '采集时间')).toBe(true);
+      expect(formatLocalDateTime(rawPage1.cards[0].createdAt)).toMatch(/^\d{2}-\d{2} \d{2}:\d{2}$/);
+      expect(
+        formatRelativeTime(new Date(Date.now() + 2 * 86400_000).toISOString(), 'zh')
+      ).toMatch(/^\d{2}-\d{2} \d{2}:\d{2}$/);
+      expect(rawPage1.hasMore).toBe(true);
+      expect(rawPage1.nextCursor).toBe('1795950000:100');
+
+      // Within 60s TTL, second default call hits cache without extra fetch
+      const rawCached = await fetchRawPool({ forceRefresh: false, lang: 'zh' });
+      expect(rawCached.cards[0].id).toBe(rawPage1.cards[0].id);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      // Cursor pagination never sends deep offset and appends new page
+      const rawPage2 = await fetchMoreRawPool(rawPage1, { lang: 'zh' });
+      expect(String(fetchMock.mock.calls[2][0])).toContain('cursor=1795950000%3A100');
+      expect(String(fetchMock.mock.calls[2][0])).not.toContain('offset=');
+      expect(rawPage2.cards.map((c) => c.id)).toEqual(['raw:500:9001', 'raw:501:9002']);
+
+      // 429 triggers RawPoolRateLimitError and blocks immediate repeat requests locally
+      await expect(fetchRawPool({ query: 'test429', forceRefresh: true })).rejects.toBeInstanceOf(
+        RawPoolRateLimitError
+      );
+      await expect(fetchRawPool({ query: 'blocked', forceRefresh: true })).rejects.toBeInstanceOf(
+        RawPoolRateLimitError
+      );
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.unstubAllGlobals();
+      await resetDealsBackoffForTest();
+      await resetRawPoolCachesForTest();
+      await storageRemove('cache:v6:deals:clues');
+      await storageRemove(RAW_POOL_DEFAULT_CACHE_KEY);
+    }
+  });
+
+  it('supports bilingual rawPool displayLang (zh/en/orig), translation badges, orig detail blocks, and zero-fetch cache switching', async () => {
+    await resetRawPoolCachesForTest();
+    expect(buildRawPoolUrl({ displayLang: 'zh' })).toContain('lang=zh');
+    expect(buildRawPoolUrl({ displayLang: 'en' })).toContain('lang=en');
+    expect(buildRawPoolUrl({ displayLang: 'orig' })).toContain('lang=orig');
+
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => ({
+        ok: true,
+        ready: true,
+        meta: {
+          total: 65381,
+          translated_zh_total: 5404,
+          translated_en_total: 4917,
+          by_channel: { rss: 31283, forum: 18260, x: 6849 },
+        },
+        total: 2,
+        limit: 30,
+        next_cursor: null,
+        has_more: false,
+        items: [
+          {
+            id: 700,
+            signal_id: 9700,
+            created_ts: 1795953600,
+            channel: 'rss',
+            source_name: 'slickdeals',
+            title: 'Slickdeals Daily Giveaway',
+            summary: 'Win a gift card today.',
+            title_zh: 'Slickdeals 每日抽奖赠品',
+            summary_zh: '今日赢取礼品卡。',
+            title_en: 'Slickdeals Daily Giveaway',
+            summary_en: 'Win a gift card today.',
+            translation_status: 'bilingual',
+            url: 'https://example.com/sd',
+            stage: 'raw_only',
+          },
+          {
+            id: 701,
+            signal_id: 9701,
+            created_ts: 1795953500,
+            channel: 'forum',
+            source_name: 'linuxdo',
+            title: '免费白嫖一年云主机',
+            summary: '实测可领。',
+            title_zh: '免费白嫖一年云主机',
+            summary_zh: '实测可领。',
+            title_en: 'Free 1-year cloud VPS promo',
+            summary_en: 'Tested and working.',
+            translation_status: 'native_zh',
+            url: 'https://example.com/ld',
+            stage: 'refined',
+            refined_score: 7.2,
+          },
+        ],
+      }),
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const zhRes = await fetchRawPool({ query: 'vps', lang: 'zh', displayLang: 'zh' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(String(fetchMock.mock.calls[0][0])).toContain('lang=zh');
+      expect(zhRes.displayLang).toBe('zh');
+      expect(zhRes.meta.translated_zh_total).toBe(5404);
+      expect(zhRes.meta.translated_en_total).toBe(4917);
+      expect(zhRes.meta.by_channel?.rss).toBe(31283);
+
+      // Item 700: translated to zh -> shows zh title/summary + '译' badge + orig title/summary blocks
+      const sdZh = zhRes.cards[0];
+      expect(sdZh.title).toBe('Slickdeals 每日抽奖赠品');
+      expect(sdZh.summary).toBe('今日赢取礼品卡。');
+      expect(sdZh.badges.map((b) => b.text)).toContain('译');
+      expect(sdZh.detailBlocks?.find((b) => b.label === '原文标题')?.text).toBe(
+        'Slickdeals Daily Giveaway'
+      );
+      expect(sdZh.detailBlocks?.find((b) => b.label === '原文摘要')?.text).toBe(
+        'Win a gift card today.'
+      );
+
+      // Item 701: native_zh in zh mode -> identical to orig, must NOT stamp '译' or duplicate orig block
+      const ldZh = zhRes.cards[1];
+      expect(ldZh.title).toBe('免费白嫖一年云主机');
+      expect(ldZh.badges.map((b) => b.text)).not.toContain('译');
+      expect(ldZh.detailBlocks?.some((b) => b.label === '原文标题')).toBe(false);
+
+      // Switch to orig -> hits memory cache with 0 extra fetches
+      const origRes = await fetchRawPool({ query: 'vps', lang: 'zh', displayLang: 'orig' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(origRes.displayLang).toBe('orig');
+      expect(origRes.cards[0].title).toBe('Slickdeals Daily Giveaway');
+      expect(origRes.cards[0].badges.map((b) => b.text)).not.toContain('译');
+      expect(origRes.cards[0].detailBlocks?.some((b) => b.label === '原文标题')).toBe(false);
+
+      // Switch to en with UI lang='en' -> hits memory cache with 0 extra fetches
+      const enRes = await fetchRawPool({ query: 'vps', lang: 'en', displayLang: 'en' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(enRes.displayLang).toBe('en');
+      expect(enRes.cards[0].title).toBe('Slickdeals Daily Giveaway');
+      expect(enRes.cards[0].badges.map((b) => b.text)).not.toContain('Translated');
+      expect(enRes.cards[1].title).toBe('Free 1-year cloud VPS promo');
+      expect(enRes.cards[1].summary).toBe('Tested and working.');
+      expect(enRes.cards[1].badges.map((b) => b.text)).toContain('Translated');
+      expect(enRes.cards[1].detailBlocks?.find((b) => b.label === 'Original Title')?.text).toBe(
+        '免费白嫖一年云主机'
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      await resetRawPoolCachesForTest();
+    }
+  });
+
+  it('falls back cleanly to offset pagination in pg16 raw-pool mode when next_cursor is omitted', async () => {
+    await resetRawPoolCachesForTest();
+    expect(buildRawPoolUrl({ offset: 30, limit: 30 })).toContain('offset=30');
+    expect(buildRawPoolUrl({ cursor: 'abc', offset: 30 })).not.toContain('offset=');
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          ok: true,
+          data_version: 'pg16:121241',
+          total: 121241,
+          limit: 1,
+          offset: 0,
+          has_more: true,
+          items: [
+            {
+              id: 801,
+              signal_id: 9801,
+              created_ts: 1795962985,
+              channel: 'forum',
+              title: 'PG16 Page 1',
+              stage: 'raw_only',
+            },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          ok: true,
+          data_version: 'pg16:121241',
+          total: 121241,
+          limit: 1,
+          offset: 1,
+          has_more: true,
+          items: [
+            {
+              id: 802,
+              signal_id: 9802,
+              created_ts: 1795962980,
+              channel: 'rss',
+              title: 'PG16 Page 2',
+              stage: 'raw_only',
+            },
+          ],
+        }),
+      });
+
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const p1 = await fetchRawPool({ limit: 1, lang: 'zh', forceRefresh: true });
+      expect(p1.hasMore).toBe(true);
+      expect(p1.nextCursor).toBeNull();
+      expect(p1.nextOffset).toBe(1);
+
+      const p2 = await fetchMoreRawPool(p1, { limit: 1, lang: 'zh' });
+      expect(String(fetchMock.mock.calls[1][0])).toContain('offset=1');
+      expect(String(fetchMock.mock.calls[1][0])).not.toContain('cursor=');
+      expect(p2.cards.map((c) => c.id)).toEqual(['raw:801:9801', 'raw:802:9802']);
+      expect(p2.nextOffset).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+      await resetRawPoolCachesForTest();
+    }
+  });
+
+  it('guards pickLangText and rawPool against pseudo-Chinese fallback, uses display_title/display_summary, and builds PaginationMeta/page items cleanly', async () => {
+    await resetRawPoolCachesForTest();
+    expect(hasChinese('阿里云免费试用')).toBe(true);
+    expect(hasChinese('Free tier promo')).toBe(false);
+    expect(isValidZhTranslation('Free tier promo', 'Free tier promo')).toBe(false);
+    expect(isValidZhTranslation('AWS Free Tier', 'Original title')).toBe(false);
+    expect(isValidZhTranslation('阿里云免费', 'Aliyun Free')).toBe(true);
+
+    expect(
+      pickLangText(
+        {
+          title: 'GitHub Copilot Free Tier',
+          title_zh: 'GitHub Copilot Free Tier',
+          title_en: 'GitHub Copilot Free Tier',
+        },
+        'title',
+        'zh'
+      )
+    ).toBe('GitHub Copilot Free Tier');
+
+    expect(buildPageItems(1, 10)).toEqual([1, 2, 3, 'ellipsis', 10]);
+    expect(buildPageItems(5, 101)).toEqual([1, 'ellipsis', 4, 5, 6, 'ellipsis', 101]);
+
+    const cursorMeta = normalizePaginationMeta({
+      pagination: {
+        page: 102,
+        page_size: 50,
+        total: 65636,
+        total_pages: 1313,
+        offset: null,
+        has_prev: true,
+        has_more: true,
+        next_cursor: '1795000:5000',
+        max_jump_page: 101,
+        mode: 'cursor',
+      },
+      itemCount: 50,
+    });
+    expect(cursorMeta.max_jump_page).toBe(101);
+    expect(cursorMeta.mode).toBe('cursor');
+    expect(cursorMeta.next_cursor).toBe('1795000:5000');
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          ok: true,
+          page: 2,
+          page_size: 20,
+          total_pages: 3,
+          has_prev: true,
+          total: 55,
+          has_more: true,
+          pagination: {
+            page: 2,
+            page_size: 20,
+            total: 55,
+            total_pages: 3,
+            offset: 20,
+            has_prev: true,
+            has_more: true,
+            next_cursor: null,
+            max_jump_page: 101,
+            mode: 'offset',
+          },
+          items: [
+            {
+              id: 901,
+              signal_id: 9901,
+              created_ts: 1795962985,
+              channel: 'rss',
+              title: 'Free Spins Friday',
+              summary: 'Claim 10 free spins',
+              title_zh: 'Free Spins Friday',
+              summary_zh: 'Claim 10 free spins',
+              display_title: '周五免费旋转抽奖',
+              display_summary: '领取 10 次免费旋转',
+              stage: 'raw_only',
+            },
+            {
+              id: 902,
+              signal_id: 9902,
+              created_ts: 1795962900,
+              channel: 'x',
+              title: 'Untranslated English Only Drop',
+              summary: 'Details on site',
+              title_zh: 'Untranslated English Only Drop',
+              display_title: 'Untranslated English Only Drop',
+              stage: 'raw_only',
+            },
+          ],
+        }),
+      });
+
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const page2Res = await fetchRawPool({ page: 2, pageSize: 20, lang: 'zh' });
+      expect(String(fetchMock.mock.calls[0][0])).toContain(
+        'page_size=20&limit=20&lang=zh&page=2&offset=20'
+      );
+      expect(page2Res.pagination.page).toBe(2);
+      expect(page2Res.pagination.page_size).toBe(20);
+      expect(page2Res.pagination.total_pages).toBe(3);
+      expect(page2Res.pagination.has_prev).toBe(true);
+      expect(page2Res.pagination.max_jump_page).toBe(101);
+
+      // Item 901: pseudo-Chinese title_zh rejected -> uses Chinese display_title/display_summary fallback + '译'
+      expect(page2Res.cards[0].title).toBe('周五免费旋转抽奖');
+      expect(page2Res.cards[0].summary).toBe('领取 10 次免费旋转');
+      expect(page2Res.cards[0].badges.map((b) => b.text)).toContain('译');
+
+      // Item 902: pseudo-Chinese English everywhere -> falls back to title WITHOUT false '译' badge
+      expect(page2Res.cards[1].title).toBe('Untranslated English Only Drop');
+      expect(page2Res.cards[1].badges.map((b) => b.text)).not.toContain('译');
+    } finally {
+      vi.unstubAllGlobals();
+      await resetRawPoolCachesForTest();
+    }
+  });
+
+  it('verifies live /deal/api/deals min_score=4, raw_pool_hits, and /deal/api/raw-pool contract', async () => {
+    await resetDealsBackoffForTest();
+    await resetRawPoolCachesForTest();
+
+    const cluesLive = await fetchDeals('clues', {
+      query: 'claude',
+      page: 1,
+      pageSize: 20,
+      forceRefresh: true,
+      lang: 'zh',
+    });
+    expect(cluesLive.cards.length).toBeLessThanOrEqual(20);
+    expect(cluesLive.pagination.page).toBe(1);
+    expect(cluesLive.pagination.page_size).toBe(20);
+    expect(cluesLive.matchedTotal).toBeGreaterThan(0);
+    expect(cluesLive.rawPoolHits).toBeGreaterThan(0);
+    expect(cluesLive.rawPoolTotal).toBeGreaterThan(50000);
+
+    const rawDefault = await fetchRawPool({ forceRefresh: true, lang: 'zh', displayLang: 'zh' });
+    expect(rawDefault.cards.length).toBe(50);
+    expect(rawDefault.pagination.page).toBe(1);
+    expect(rawDefault.pagination.page_size).toBe(50);
+    expect(rawDefault.pagination.total_pages).toBeGreaterThan(100);
+    expect(rawDefault.pagination.max_jump_page).toBe(101);
+    expect(rawDefault.meta.total ?? rawDefault.total).toBeGreaterThan(50000);
+    expect(rawDefault.displayLang).toBe('zh');
+    expect(rawDefault.meta.by_channel?.rss ?? 0).toBeGreaterThan(1000);
+    expect(rawDefault.hasMore).toBe(true);
+
+    const rawClaude = await fetchRawPool({ query: 'claude', forceRefresh: true, lang: 'zh' });
+    expect(rawClaude.cards.length).toBeGreaterThan(0);
+    expect(rawClaude.total).toBeGreaterThan(0);
+
+    await resetRawPoolCachesForTest();
+    await storageRemove('cache:v6:deals:clues');
+  }, 30000);
 });

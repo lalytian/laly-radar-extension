@@ -25,9 +25,28 @@ export function resolveLang(pref: LangPref): Lang {
   return pref === 'auto' ? detectSystemLang() : pref;
 }
 
+export function hasChinese(text?: string | null): boolean {
+  return /[\u4e00-\u9fff]/.test(String(text ?? ''));
+}
+
+/**
+ * Guard against legacy backend records where pure English text was written into *_zh.
+ */
+export function isValidZhTranslation(
+  zhText?: string | null,
+  origText?: string | null
+): boolean {
+  const cleanZh = typeof zhText === 'string' ? zhText.trim() : '';
+  if (!cleanZh) return false;
+  if (hasChinese(cleanZh)) return true;
+  if (/[A-Za-z]{2,}/.test(cleanZh)) return false;
+  const cleanOrig = typeof origText === 'string' ? origText.trim() : '';
+  return Boolean(!cleanOrig || cleanZh !== cleanOrig);
+}
+
 /**
  * Forward-compatible bilingual field selector:
- * - zh: `${base}_zh` -> `${base}`
+ * - zh: `${base}_zh` (rejected if pseudo-Chinese Latin text without Han chars) -> `${base}`
  * - en: `${base}_en` -> `${base}`
  */
 export function pickLangText(
@@ -35,13 +54,18 @@ export function pickLangText(
   baseField: string,
   lang: Lang
 ): string {
+  const fallbackRaw = record[baseField];
+  const fallback = typeof fallbackRaw === 'string' ? fallbackRaw.trim() : '';
   const localizedKey = lang === 'zh' ? `${baseField}_zh` : `${baseField}_en`;
-  const primary = record[localizedKey];
-  if (typeof primary === 'string' && primary.trim()) {
-    return primary.trim();
+  const primaryRaw = record[localizedKey];
+  const primary = typeof primaryRaw === 'string' ? primaryRaw.trim() : '';
+  if (primary) {
+    if (lang === 'zh' && !isValidZhTranslation(primary, fallback)) {
+      return fallback;
+    }
+    return primary;
   }
-  const fallback = record[baseField];
-  return typeof fallback === 'string' ? fallback.trim() : '';
+  return fallback;
 }
 
 const UI_TEXT = {
@@ -106,9 +130,49 @@ const UI_TEXT = {
     statusPrefix: '状态',
     sortAria: '排序方式',
     quickPlaceholderDeals: '过滤厂商/标题/额度…',
+    dealsCluesTab: '福利线索',
+    dealsMustGrabTab: '今日必抢',
+    dealsRawTab: '原始数据',
+    dealQuickAll: '全部',
+    dealQuickFreebie: '纯白嫖',
+    dealQuickSocial: '社媒线索',
+    dealQuickHasCode: '含优惠码',
+    dealQuickPrefix: '精选',
+    rawPoolHintPrefix: '原始池匹配',
+    rawPoolHintSuffix: '条 → 去原始池深挖',
+    rawPoolOpenWeb: '网页版',
+    rawPoolPlaceholder: '搜 6.5 万+ 原始池（支持空格 AND / | OR / -排除词，上限 80 字）…',
+    rawPoolAllChannels: '全部渠道',
+    rawPoolStagePrefix: '阶段',
+    rawPoolStageRawOnly: '仅原始',
+    rawPoolStageRefined: '已精炼',
+    rawPoolHoursAll: '全部时间',
+    rawPoolHours24: '24 小时',
+    rawPoolHours72: '3 天内',
+    rawPoolHours168: '7 天内',
+    rawPoolHours720: '30 天内',
+    rawPoolLangLabel: '显示',
+    rawPoolLangZh: '中文',
+    rawPoolLangEn: 'EN',
+    rawPoolLangOrig: '原文',
+    rawPoolTranslatedStat: '已译',
+    penetratePublicRawTitle: '免登公开原始池命中',
+    penetrateOpenRawTab: '去「原始数据」筛选翻页 →',
     quickPlaceholderAi: '过滤 AI 厂商/权益/模型…',
     quickPlaceholderCloud: '过滤云厂商/配置/避坑…',
-    quickPlaceholderNav: '过滤站点/标签/简介…',
+    quickPlaceholderNav: '联查全量 + 福利导航（如 VPN / 接码 / 住宅代理）…',
+    navFuliTreeTab: '福利导航',
+    navGoFullTab: '全量导航',
+    navFuliAllTab: '福利列表',
+    navGoSourceBadge: '全量',
+    navFuliSourceBadge: '福利',
+    navGoSearchSection: '全量导航命中',
+    navFuliSearchSection: '福利导航命中',
+    navGoSearching: '正在联查全量导航…',
+    navGoDegradedBusy: '全量索引暂忙，已展示本地福利匹配',
+    navGoDegradedRetry: '重试',
+    navGoGroupsLabel: '分组',
+    navGoCategoriesLabel: '子类',
     openLink: '打开原链接',
     openLinkNewTab: '新标签打开原链接',
     collapse: '收起',
@@ -118,6 +182,18 @@ const UI_TEXT = {
     loadedPrefix: '已显示',
     loadNextPage: '加载下一页',
     loadingText: '加载中…',
+    pageSummaryItems: '条',
+    pageSummaryTotalPrefix: '共',
+    pageUnit: '页',
+    pagePerPage: '每页',
+    pageJumpPlaceholder: '页码',
+    pageJumpBtn: '跳转',
+    pageFirst: '首页',
+    pagePrev: '上一页',
+    pageNext: '下一页',
+    pageLast: '末页',
+    pageMaxJumpNotePrefix: '直达前',
+    pageMaxJumpNoteSuffix: '页 · 更深页点 › 游标深翻',
     emptyDefault: '当前筛选条件下暂无匹配条目',
     emptyNavTree: '当前筛选条件下暂无匹配的导航站点',
     emptyGithub: '未找到匹配的开源项目',
@@ -359,7 +435,19 @@ const UI_TEXT = {
     quickPlaceholderDeals: 'Filter vendor / title / credit…',
     quickPlaceholderAi: 'Filter AI vendor / perk / model…',
     quickPlaceholderCloud: 'Filter cloud / spec / notes…',
-    quickPlaceholderNav: 'Filter site / tag / desc…',
+    quickPlaceholderNav: 'Search full + Fuli directory (e.g. VPN, proxy, SMS)…',
+    navFuliTreeTab: 'Fuli Tree',
+    navGoFullTab: 'Full Directory',
+    navFuliAllTab: 'Fuli List',
+    navGoSourceBadge: 'Full',
+    navFuliSourceBadge: 'Fuli',
+    navGoSearchSection: 'Full Directory Hits',
+    navFuliSearchSection: 'Fuli Directory Hits',
+    navGoSearching: 'Searching full directory…',
+    navGoDegradedBusy: 'Full directory index busy; showing local Fuli matches',
+    navGoDegradedRetry: 'Retry',
+    navGoGroupsLabel: 'Group',
+    navGoCategoriesLabel: 'Category',
     openLink: 'Open Link',
     openLinkNewTab: 'Open link in new tab',
     collapse: 'Collapse',
@@ -546,6 +634,46 @@ const UI_TEXT = {
     updateChecking: 'Checking...',
     updateUpToDate: 'Up to date',
     updateCheckFailed: 'Check failed',
+    dealsCluesTab: 'Clues',
+    dealsMustGrabTab: 'Must Grab',
+    dealsRawTab: 'Raw Pool',
+    dealQuickAll: 'All',
+    dealQuickFreebie: 'Freebies',
+    dealQuickSocial: 'Social',
+    dealQuickHasCode: 'Has Code',
+    dealQuickPrefix: 'Filter',
+    rawPoolHintPrefix: 'Raw pool matched',
+    rawPoolHintSuffix: 'hits → Dig in Raw Pool',
+    rawPoolOpenWeb: 'Web',
+    rawPoolPlaceholder: 'Search 65k+ raw pool (space AND / | OR / -exclude, max 80 chars)…',
+    rawPoolAllChannels: 'All Channels',
+    rawPoolStagePrefix: 'Stage',
+    rawPoolStageRawOnly: 'Raw Only',
+    rawPoolStageRefined: 'Refined',
+    rawPoolHoursAll: 'All Time',
+    rawPoolHours24: '24h',
+    rawPoolHours72: '3 Days',
+    rawPoolHours168: '7 Days',
+    rawPoolHours720: '30 Days',
+    rawPoolLangLabel: 'View',
+    rawPoolLangZh: 'ZH',
+    rawPoolLangEn: 'EN',
+    rawPoolLangOrig: 'Orig',
+    rawPoolTranslatedStat: 'Translated',
+    penetratePublicRawTitle: 'Public Raw Pool Hits',
+    penetrateOpenRawTab: 'Open Raw Pool filters →',
+    pageSummaryItems: 'items',
+    pageSummaryTotalPrefix: 'of',
+    pageUnit: 'p.',
+    pagePerPage: 'Per page',
+    pageJumpPlaceholder: 'Page',
+    pageJumpBtn: 'Go',
+    pageFirst: 'First',
+    pagePrev: 'Prev',
+    pageNext: 'Next',
+    pageLast: 'Last',
+    pageMaxJumpNotePrefix: 'Jump up to p.',
+    pageMaxJumpNoteSuffix: ' · Use › for deeper pages',
   },
 } as const;
 

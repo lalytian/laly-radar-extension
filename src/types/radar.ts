@@ -243,6 +243,20 @@ export interface RadarCard {
   searchText: string;
 }
 
+export interface PaginationMeta {
+  page: number;
+  page_size: number;
+  total: number;
+  total_pages: number;
+  offset: number | null;
+  has_prev: boolean;
+  has_more: boolean;
+  has_next?: boolean;
+  next_cursor?: string | null;
+  max_jump_page?: number | null;
+  mode?: 'offset' | 'cursor';
+}
+
 export interface FilterChip {
   key: string;
   label: string;
@@ -269,6 +283,7 @@ export type SearchState =
       query: string;
       cards: RadarCard[];
       sourceLabel: string;
+      notice?: string;
     }
   | {
       mode: 'github';
@@ -288,4 +303,7 @@ export type SearchState =
       error?: string;
       authError?: boolean;
       data?: DeepSearchResponse;
+      publicRawCards?: RadarCard[];
+      publicRawTotal?: number;
+      publicRawError?: string;
     };

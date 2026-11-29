@@ -28,6 +28,7 @@ interface FilterControlsProps {
   onSelectPrimary?: (key: string) => void;
   primaryAllLabel?: string;
   primaryAllCount?: number;
+  hidePrimaryAll?: boolean;
   secondaryChips?: FilterChip[];
   activeSecondary?: string;
   onSelectSecondary?: (key: string) => void;
@@ -48,6 +49,7 @@ interface ScrollableChipRowProps {
   onSelect: (key: string) => void;
   allLabel: string;
   allCount?: number;
+  hideAll?: boolean;
   prefixLabel?: string;
 }
 
@@ -58,6 +60,7 @@ const ScrollableChipRow: React.FC<ScrollableChipRowProps> = ({
   onSelect,
   allLabel,
   allCount,
+  hideAll = false,
   prefixLabel,
 }) => {
   const [wrapped, setWrapped] = useState(false);
@@ -78,21 +81,23 @@ const ScrollableChipRow: React.FC<ScrollableChipRowProps> = ({
             {prefixLabel}:
           </span>
         )}
-        <button
-          type="button"
-          onClick={() => onSelect('all')}
-          className={`laly-chip ${activeKey === 'all' ? 'active' : ''}`}
-        >
-          <span>{allLabel}</span>
-          {typeof allCount === 'number' && (
-            <span className="tabular-nums opacity-75">{allCount}</span>
-          )}
-        </button>
+        {!hideAll && (
+          <button
+            type="button"
+            onClick={() => onSelect('all')}
+            className={`laly-chip ${activeKey === 'all' ? 'active' : ''}`}
+          >
+            <span>{allLabel}</span>
+            {typeof allCount === 'number' && (
+              <span className="tabular-nums opacity-75">{allCount}</span>
+            )}
+          </button>
+        )}
         {chips.map((chip) => (
           <button
             key={chip.key}
             type="button"
-            onClick={() => onSelect(chip.key === activeKey ? 'all' : chip.key)}
+            onClick={() => onSelect(hideAll ? chip.key : chip.key === activeKey ? 'all' : chip.key)}
             className={`laly-chip ${activeKey === chip.key ? 'active' : ''}`}
           >
             <span>{chip.label}</span>
@@ -135,6 +140,7 @@ export const FilterControls: React.FC<FilterControlsProps> = ({
   onSelectPrimary,
   primaryAllLabel,
   primaryAllCount,
+  hidePrimaryAll = false,
   secondaryChips,
   activeSecondary = 'all',
   onSelectSecondary,
@@ -256,6 +262,7 @@ export const FilterControls: React.FC<FilterControlsProps> = ({
             onSelect={onSelectPrimary}
             allLabel={primaryAllLabel ?? t(lang, 'allLabel')}
             allCount={primaryAllCount}
+            hideAll={hidePrimaryAll}
           />
         )}
 

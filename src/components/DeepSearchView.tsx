@@ -11,7 +11,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { markSearchHit, SEARCH_MARK_TYPES } from '../adapters/deepSearch';
-import { formatRelativeTime, openExternalUrl } from '../lib/format';
+import { formatLocalDateTime, formatRelativeTime, openExternalUrl } from '../lib/format';
 import { MARK_TYPE_LABELS, POOL_LAYER_LABELS, t } from '../lib/i18n';
 import { useHorizontalWheel } from '../lib/useHorizontalWheel';
 import type {
@@ -21,6 +21,7 @@ import type {
   Lang,
   PoolHitRow,
   PoolLayerKey,
+  RadarCard,
   SearchHitMark,
   SearchMarkType,
 } from '../types/radar';
@@ -93,6 +94,10 @@ interface DeepSearchViewProps {
   onRefreshAccessToken?: () => Promise<string | null>;
   onRetry: () => void;
   onUpdateRowMarks: (signalId: number, marks: SearchHitMark[]) => void;
+  publicRawCards?: RadarCard[];
+  publicRawTotal?: number;
+  publicRawError?: string;
+  onOpenRawPoolTab?: (query: string) => void;
 }
 
 export const DeepSearchView: React.FC<DeepSearchViewProps> = ({
@@ -113,6 +118,10 @@ export const DeepSearchView: React.FC<DeepSearchViewProps> = ({
   onRefreshAccessToken,
   onRetry,
   onUpdateRowMarks,
+  publicRawCards,
+  publicRawTotal,
+  publicRawError,
+  onOpenRawPoolTab,
 }) => {
   const [activeLayer, setActiveLayer] = useState<PoolLayerKey>('raw_signals');
   const [markedOnly, setMarkedOnly] = useState(false);
@@ -367,6 +376,115 @@ export const DeepSearchView: React.FC<DeepSearchViewProps> = ({
             </p>
           )}
         </div>
+
+        {publicRawError && (
+          <div
+            className="mt-2.5 rounded-lg border px-2.5 py-1.5 text-[11px]"
+            style={{
+              background: 'var(--warn-bg)',
+              borderColor: 'var(--line)',
+              color: 'var(--warn-fg)',
+            }}
+          >
+            {publicRawError}
+          </div>
+        )}
+
+        {publicRawCards && publicRawCards.length > 0 && (
+          <div className="mt-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <span className="text-[12px] font-bold" style={{ color: 'var(--ink)' }}>
+                {t(lang, 'penetratePublicRawTitle')} ({publicRawTotal ?? publicRawCards.length})
+              </span>
+              {onOpenRawPoolTab && (
+                <button
+                  type="button"
+                  onClick={() => onOpenRawPoolTab(query)}
+                  className="text-[11px] font-semibold cursor-pointer hover:underline"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  {t(lang, 'penetrateOpenRawTab')}
+                </button>
+              )}
+            </div>
+
+            {publicRawCards.slice(0, 15).map((card) => (
+              <article
+                key={card.id}
+                className="rounded-xl border p-2.5 space-y-1.5"
+                style={{ background: 'var(--paper)', borderColor: 'var(--line)' }}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  {card.url ? (
+                    <a
+                      href={card.url}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        openExternalUrl(card.url);
+                      }}
+                      className="group inline-flex min-w-0 flex-1 items-start gap-1 text-[12.5px] font-semibold leading-snug hover:underline"
+                      style={{ color: 'var(--ink)' }}
+                    >
+                      <span className="break-words">{card.title}</span>
+                      <ExternalLink
+                        className="mt-0.5 h-3 w-3 shrink-0 opacity-60 group-hover:opacity-100"
+                        style={{ color: 'var(--accent)' }}
+                      />
+                    </a>
+                  ) : (
+                    <h4 className="min-w-0 flex-1 text-[12.5px] font-semibold leading-snug break-words">
+                      {card.title}
+                    </h4>
+                  )}
+                  {card.createdAt && (() => {
+                    const rel = formatRelativeTime(card.createdAt, lang);
+                    const abs = formatLocalDateTime(card.createdAt);
+                    const full = formatLocalDateTime(card.createdAt, { withYear: true });
+                    const label = rel && abs && rel !== abs ? `${rel} · ${abs}` : abs || rel;
+                    return (
+                      <span
+                        className="shrink-0 text-[10.5px] tabular-nums"
+                        style={{ color: 'var(--muted)' }}
+                        title={full || undefined}
+                      >
+                        {label}
+                      </span>
+                    );
+                  })()}
+                </div>
+
+                {card.badges.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {card.badges.slice(0, 4).map((b, idx) => (
+                      <span
+                        key={`${card.id}:pb:${idx}`}
+                        className={`laly-badge ${
+                          b.tone === 'accent'
+                            ? 'laly-badge-accent'
+                            : b.tone === 'blue'
+                              ? 'laly-badge-blue'
+                              : b.tone === 'purple'
+                                ? 'laly-badge-purple'
+                                : b.tone === 'warn'
+                                  ? 'laly-badge-warn'
+                                  : 'laly-badge-muted'
+                        }`}
+                      >
+                        {b.text}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {card.summary && (
+                  <p className="line-clamp-2 text-[11.5px] leading-relaxed break-words" style={{ color: 'var(--muted)' }}>
+                    {card.summary}
+                  </p>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
       </div>
     );
   }

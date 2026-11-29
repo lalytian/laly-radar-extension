@@ -83,7 +83,7 @@ export async function storageSet<T>(key: string, value: T): Promise<void> {
 }
 
 export async function purgeLegacyCaches(): Promise<void> {
-  const legacyRe = /^cache:v[1234]:deals:/;
+  const legacyRe = /^(?:cache:v[12345]:deals:|cache:v1:raw_pool:|cache:v6:deals:hot$)/;
   if (hasChromeStorage()) {
     try {
       const all = await chrome.storage.local.get(null);
@@ -225,9 +225,17 @@ export async function loadUiPrefs(): Promise<UiPrefs> {
     saved.activeTab && VALID_MAIN_TABS.has(saved.activeTab)
       ? saved.activeTab
       : DEFAULT_PREFS.activeTab;
+  const mergedSubTabs = { ...DEFAULT_PREFS.activeSubTabs, ...(saved.activeSubTabs ?? {}) };
+  if (
+    mergedSubTabs.deals !== 'clues' &&
+    mergedSubTabs.deals !== 'raw' &&
+    mergedSubTabs.deals !== 'must_grab'
+  ) {
+    mergedSubTabs.deals = 'clues';
+  }
   return {
     activeTab: safeTab,
-    activeSubTabs: { ...DEFAULT_PREFS.activeSubTabs, ...(saved.activeSubTabs ?? {}) },
+    activeSubTabs: mergedSubTabs,
     searchEngine: saved.searchEngine ?? DEFAULT_PREFS.searchEngine,
     searchCollapsed: Boolean(saved.searchCollapsed),
     tabsCollapsed: Boolean(saved.tabsCollapsed),

@@ -9,7 +9,7 @@ import {
 } from '../lib/i18n';
 import type { CardBadge, FilterChip, Lang, RadarCard } from '../types/radar';
 
-export type NavSubTab = 'tree' | 'all';
+export type NavSubTab = 'tree' | 'go' | 'all' | 'favs';
 
 export interface NavCategory {
   id: number;

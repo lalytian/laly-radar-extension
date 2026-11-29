@@ -22,6 +22,8 @@ interface InfiniteCardListProps {
   onAutoStampCard?: (card: RadarCard) => void;
   onToggleTodayStamp?: (card: RadarCard) => void;
   onTogglePermanentBadge?: (card: RadarCard) => void;
+  disableClientPaging?: boolean;
+  footer?: React.ReactNode;
 }
 
 export const InfiniteCardList: React.FC<InfiniteCardListProps> = ({
@@ -41,6 +43,8 @@ export const InfiniteCardList: React.FC<InfiniteCardListProps> = ({
   onAutoStampCard,
   onToggleTodayStamp,
   onTogglePermanentBadge,
+  disableClientPaging = false,
+  footer,
 }) => {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -80,14 +84,18 @@ export const InfiniteCardList: React.FC<InfiniteCardListProps> = ({
 
   if (cards.length === 0) {
     return (
-      <div className="p-8 text-center text-[12px]" style={{ color: 'var(--muted)' }}>
-        {emptyText ?? t(lang, 'emptyDefault')}
+      <div className="p-3 space-y-2.5">
+        <div className="p-8 text-center text-[12px]" style={{ color: 'var(--muted)' }}>
+          {emptyText ?? t(lang, 'emptyDefault')}
+        </div>
+        {footer}
       </div>
     );
   }
 
-  const slice = cards.slice(0, visibleCount);
-  const hasMore = visibleCount < cards.length || Boolean(serverHasMore);
+  const slice = disableClientPaging ? cards : cards.slice(0, visibleCount);
+  const hasMore =
+    !disableClientPaging && (visibleCount < cards.length || Boolean(serverHasMore));
   const displayTotal = Math.max(serverTotalCount ?? cards.length, cards.length);
 
   const handleLoadMoreClick = () => {
@@ -132,6 +140,7 @@ export const InfiniteCardList: React.FC<InfiniteCardListProps> = ({
           </button>
         </div>
       )}
+      {footer}
     </div>
   );
 };

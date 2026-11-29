@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ExternalLink, ChevronRight, Star } from 'lucide-react';
+import { matchesNavTokens } from '../adapters/goNav';
 import type { NavTreeGroup } from '../adapters/navBootstrap';
 import { formatVendorInitial, openExternalUrl } from '../lib/format';
 import { t, translateFuliTag } from '../lib/i18n';
-import type { Lang, RadarCard } from '../types/radar';
+import type { BadgeTone, Lang, RadarCard } from '../types/radar';
 
 interface NavTreeViewProps {
   lang: Lang;
@@ -14,8 +15,29 @@ interface NavTreeViewProps {
   onToggleFavorite?: (card: RadarCard) => void;
 }
 
+function navBadgeClass(tone?: BadgeTone): string {
+  switch (tone) {
+    case 'accent':
+      return 'laly-badge laly-badge-accent';
+    case 'warn':
+      return 'laly-badge laly-badge-warn';
+    case 'danger':
+      return 'laly-badge laly-badge-danger';
+    case 'blue':
+      return 'laly-badge laly-badge-blue';
+    case 'purple':
+      return 'laly-badge laly-badge-purple';
+    default:
+      return 'laly-badge laly-badge-muted';
+  }
+}
+
 const SiteIcon: React.FC<{ title: string; iconUrl?: string }> = ({ title, iconUrl }) => {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [iconUrl]);
 
   if (!iconUrl || failed) {
     return (
@@ -40,12 +62,13 @@ const SiteIcon: React.FC<{ title: string; iconUrl?: string }> = ({ title, iconUr
   );
 };
 
-const NavSiteRow: React.FC<{
+export const NavSiteRow: React.FC<{
   lang: Lang;
   card: RadarCard;
   favorited?: boolean;
   onToggleFavorite?: (card: RadarCard) => void;
-}> = ({ lang, card, favorited = false, onToggleFavorite }) => {
+  showCardBadges?: boolean;
+}> = ({ lang, card, favorited = false, onToggleFavorite, showCardBadges = false }) => {
   const handleClick = (e: React.MouseEvent) => {
     e.preventDefault();
     openExternalUrl(card.url);
@@ -92,14 +115,26 @@ const NavSiteRow: React.FC<{
             {card.summary}
           </p>
         )}
-        {(card.filterKeys.tags?.length ?? 0) > 0 && (
-          <div className="mt-1 flex flex-wrap gap-1">
-            {card.filterKeys.tags!.slice(0, 4).map((tag) => (
-              <span key={tag} className="laly-badge laly-badge-muted">
-                {translateFuliTag(tag, lang)}
-              </span>
-            ))}
-          </div>
+        {showCardBadges ? (
+          card.badges.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {card.badges.slice(0, 4).map((b, idx) => (
+                <span key={`${card.id}:nb:${idx}`} className={navBadgeClass(b.tone)}>
+                  {b.text}
+                </span>
+              ))}
+            </div>
+          )
+        ) : (
+          (card.filterKeys.tags?.length ?? 0) > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {card.filterKeys.tags!.slice(0, 4).map((tag) => (
+                <span key={tag} className="laly-badge laly-badge-muted">
+                  {translateFuliTag(tag, lang)}
+                </span>
+              ))}
+            </div>
+          )
         )}
       </div>
     </a>
@@ -120,7 +155,7 @@ export const NavTreeView: React.FC<NavTreeViewProps> = ({
     .map((g) => {
       const matched = g.cards.filter((c) => {
         if (activeTag !== 'all' && !(c.filterKeys.tags ?? []).includes(activeTag)) return false;
-        if (q && !c.searchText.includes(q)) return false;
+        if (q && !matchesNavTokens(c.searchText, q)) return false;
         return true;
       });
       return {

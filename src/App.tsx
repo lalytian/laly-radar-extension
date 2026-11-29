@@ -4,11 +4,25 @@ import {
   buildDealsQuerySignature,
   DEALS_PAGE_SIZE,
   fetchDeals,
-  fetchMoreDeals,
   sortDealCards,
+  type DealQuickMode,
   type DealsResult,
-  type DealsSubTab,
 } from './adapters/deals';
+import {
+  buildRawPoolQuerySignature,
+  clampRawPoolQuery,
+  clearRawPoolMemCache,
+  fetchRawPool,
+  getRawPoolChannelLabel,
+  RAW_POOL_CHANNELS,
+  RAW_POOL_DEFAULT_CACHE_TTL_MS,
+  RAW_POOL_PAGE_SIZE,
+  type RawPoolChannel,
+  type RawPoolDisplayLang,
+  type RawPoolHours,
+  type RawPoolResult,
+  type RawPoolStage,
+} from './adapters/rawPool';
 import {
   fetchAiGuide,
   type AiGuideResult,
@@ -17,6 +31,21 @@ import {
 } from './adapters/aiGuide';
 import { fetchCloudProviders, type CloudResult } from './adapters/cloudProviders';
 import { fetchNavBootstrap, type NavResult } from './adapters/navBootstrap';
+import {
+  buildGoBoardSignature,
+  clearGoSearchCache,
+  fetchGoBoard,
+  fetchGoMeta,
+  fetchMoreGoBoard,
+  GO_BOARD_PAGE_SIZE,
+  GO_CACHE_TTL_MS,
+  GO_SEARCH_LIMIT,
+  matchesNavTokens,
+  mergeNavSearchResults,
+  searchGoNav,
+  type GoBoardResult,
+  type GoMetaResult,
+} from './adapters/goNav';
 import {
   fetchGithubTrending,
   sortTrendingRepos,
@@ -127,7 +156,10 @@ import { TopSearchHeader } from './components/TopSearchHeader';
 import { MainTabBar } from './components/MainTabBar';
 import { FilterControls, type SortOption, type SubTabOption } from './components/FilterControls';
 import { InfiniteCardList } from './components/InfiniteCardList';
+import { PaginationBar } from './components/PaginationBar';
+import type { PageSizeOption } from './lib/pagination';
 import { NavTreeView } from './components/NavTreeView';
+import { NavFederatedSearchView } from './components/NavFederatedSearchView';
 import { GithubTrendingView, type RepoTogglePayload } from './components/GithubTrendingView';
 import { SavedFavoritesView } from './components/SavedFavoritesView';
 import { NotesView } from './components/NotesView';
@@ -181,11 +213,25 @@ export const App: React.FC = () => {
 
   // Per-tab filter states
   const [dealCategory, setDealCategory] = useState('all');
+  const [dealQuickMode, setDealQuickMode] = useState<DealQuickMode>('all');
+  const [dealsCluesPage, setDealsCluesPage] = useState(1);
+  const [dealsCluesPageSize, setDealsCluesPageSize] = useState<PageSizeOption>(DEALS_PAGE_SIZE);
+  const [rawPoolChannel, setRawPoolChannel] = useState<RawPoolChannel>('');
+  const [rawPoolStage, setRawPoolStage] = useState<RawPoolStage>('');
+  const [rawPoolHours, setRawPoolHours] = useState<RawPoolHours>(0);
+  const [rawPoolPage, setRawPoolPage] = useState(1);
+  const [rawPoolPageSize, setRawPoolPageSize] = useState<PageSizeOption>(RAW_POOL_PAGE_SIZE);
+  const [rawPoolCursor, setRawPoolCursor] = useState('');
+  const [rawPoolCursorStack, setRawPoolCursorStack] = useState<Record<number, string>>({});
+  const [rawPoolLangOverride, setRawPoolLangOverride] = useState<RawPoolDisplayLang | null>(null);
+  const rawPoolDisplayLang: RawPoolDisplayLang = rawPoolLangOverride ?? lang;
   const [aiBenefitKind, setAiBenefitKind] = useState<BenefitKindFilter>('all');
   const [aiBoard, setAiBoard] = useState('all');
   const [cloudKind, setCloudKind] = useState('all');
   const [cloudStatus, setCloudStatus] = useState('all');
   const [navTag, setNavTag] = useState('all');
+  const [goBoardSlug, setGoBoardSlug] = useState('ai');
+  const [goSubFilter, setGoSubFilter] = useState('all');
   const [trendingLang, setTrendingLang] = useState('all');
   const [blogCategory, setBlogCategory] = useState('all');
   const [blogTag, setBlogTag] = useState('all');
@@ -224,14 +270,30 @@ export const App: React.FC = () => {
 
   // Per-source data slots
   const [dealsClues, setDealsClues] = useState<AsyncSlot<DealsResult>>(emptySlot);
-  const [dealsLoadingMore, setDealsLoadingMore] = useState(false);
   const [debouncedDealQuery, setDebouncedDealQuery] = useState('');
   const [dealsMustGrab, setDealsMustGrab] = useState<AsyncSlot<DealsResult>>(emptySlot);
+  const [rawPool, setRawPool] = useState<AsyncSlot<RawPoolResult>>(emptySlot);
+  const [debouncedRawQuery, setDebouncedRawQuery] = useState('');
   const [aiCn, setAiCn] = useState<AsyncSlot<AiGuideResult>>(emptySlot);
   const [aiGlobal, setAiGlobal] = useState<AsyncSlot<AiGuideResult>>(emptySlot);
   const [cloudCn, setCloudCn] = useState<AsyncSlot<CloudResult>>(emptySlot);
   const [cloudGlobal, setCloudGlobal] = useState<AsyncSlot<CloudResult>>(emptySlot);
   const [navData, setNavData] = useState<AsyncSlot<NavResult>>(emptySlot);
+  const [goMeta, setGoMeta] = useState<AsyncSlot<GoMetaResult>>(emptySlot);
+  const [goBoard, setGoBoard] = useState<AsyncSlot<GoBoardResult>>(emptySlot);
+  const [goLoadingMore, setGoLoadingMore] = useState(false);
+  const [goSearchState, setGoSearchState] = useState<{
+    query: string;
+    cards: RadarCard[];
+    loading: boolean;
+    degradedMessage: string | null;
+  }>({
+    query: '',
+    cards: [],
+    loading: false,
+    degradedMessage: null,
+  });
+  const [goSearchRetryTick, setGoSearchRetryTick] = useState(0);
   const [trendingData, setTrendingData] = useState<AsyncSlot<TrendingResult>>(emptySlot);
   const [blogData, setBlogData] = useState<AsyncSlot<BlogResult>>(emptySlot);
   const [resetData, setResetData] = useState<AsyncSlot<ResetRadarResult>>(emptySlot);
@@ -242,6 +304,9 @@ export const App: React.FC = () => {
   const authSessionRef = useRef<AuthSession | null>(null);
   const slotSeqRef = useRef(new Map<unknown, number>());
   const dealsCluesInFlightSigRef = useRef<string | null>(null);
+  const rawPoolInFlightSigRef = useRef<string | null>(null);
+  const rawPoolAbortRef = useRef<AbortController | null>(null);
+  const goBoardInFlightSigRef = useRef<string | null>(null);
   const lastWakeupCheckRef = useRef<number>(0);
 
   useEffect(() => {
@@ -403,6 +468,10 @@ export const App: React.FC = () => {
         setter({ data, loading: false, error: null });
       } catch (err) {
         if (slotSeqRef.current.get(setter) !== seq) return;
+        if ((err as { name?: string })?.name === 'AbortError') {
+          setter((prev) => ({ ...prev, loading: false }));
+          return;
+        }
         setter((prev) => ({
           data: prev.data,
           loading: false,
@@ -419,80 +488,208 @@ export const App: React.FC = () => {
         sort: dealSort,
         category: dealCategory,
         query: debouncedDealQuery,
+        quickMode: dealQuickMode,
+        page: dealsCluesPage,
+        pageSize: dealsCluesPageSize,
       }),
-    [dealSort, dealCategory, debouncedDealQuery]
+    [dealSort, dealCategory, debouncedDealQuery, dealQuickMode, dealsCluesPage, dealsCluesPageSize]
   );
 
-  // Debounce quickFilter for server-side filtering on deals:clues
+  const rawPoolQuerySig = useMemo(
+    () =>
+      buildRawPoolQuerySignature({
+        query: debouncedRawQuery,
+        stage: rawPoolStage,
+        channel: rawPoolChannel,
+        hours: rawPoolHours,
+      }),
+    [debouncedRawQuery, rawPoolStage, rawPoolChannel, rawPoolHours]
+  );
+
+  const activeGoBoardMeta = useMemo(() => {
+    const boards = goMeta.data?.boards ?? [];
+    if (boards.length === 0) return null;
+    return boards.find((b) => b.slug === goBoardSlug) ?? boards[0];
+  }, [goMeta.data, goBoardSlug]);
+
+  const effectiveGoSlug = activeGoBoardMeta?.slug ?? goBoardSlug;
+  const effectiveGoCategory =
+    activeGoBoardMeta?.has_two_tier && goSubFilter !== 'all' ? goSubFilter : '';
+  const effectiveGoGroup =
+    !activeGoBoardMeta?.has_two_tier && goSubFilter !== 'all' ? goSubFilter : '';
+  const goBoardQuerySig = useMemo(
+    () =>
+      buildGoBoardSignature(
+        effectiveGoSlug,
+        effectiveGoCategory || 'all',
+        effectiveGoGroup || 'all'
+      ),
+    [effectiveGoSlug, effectiveGoCategory, effectiveGoGroup]
+  );
+
+  // Debounce quickFilter for server-side filtering on deals:clues (280ms) and deals:raw (450ms)
   useEffect(() => {
-    if (activeTab !== 'deals' || subTabs.deals !== 'clues') {
-      if (debouncedDealQuery !== '') setDebouncedDealQuery('');
+    const isClues = activeTab === 'deals' && subTabs.deals === 'clues';
+    if (!isClues) {
+      if (debouncedDealQuery !== '') {
+        setDebouncedDealQuery('');
+        setDealsCluesPage(1);
+      }
+    } else {
+      const clean = quickFilter.trim().toLowerCase();
+      if (!clean) {
+        if (debouncedDealQuery !== '') {
+          setDebouncedDealQuery('');
+          setDealsCluesPage(1);
+        }
+      } else if (clean !== debouncedDealQuery) {
+        const timer = window.setTimeout(() => {
+          setDealsCluesPage(1);
+          setDebouncedDealQuery(clean);
+        }, 280);
+        return () => window.clearTimeout(timer);
+      }
+    }
+
+    const isRaw = activeTab === 'deals' && subTabs.deals === 'raw';
+    if (!isRaw) {
+      if (debouncedRawQuery !== '') {
+        setDebouncedRawQuery('');
+        setRawPoolPage(1);
+        setRawPoolCursor('');
+        setRawPoolCursorStack({});
+      }
       return;
     }
-    const clean = quickFilter.trim().toLowerCase();
-    if (!clean) {
-      setDebouncedDealQuery('');
+    const cleanRaw = clampRawPoolQuery(quickFilter);
+    if (!cleanRaw) {
+      if (debouncedRawQuery !== '') {
+        setDebouncedRawQuery('');
+        setRawPoolPage(1);
+        setRawPoolCursor('');
+        setRawPoolCursorStack({});
+      }
       return;
     }
-    const timer = window.setTimeout(() => {
-      setDebouncedDealQuery(clean);
-    }, 280);
-    return () => window.clearTimeout(timer);
-  }, [activeTab, subTabs.deals, quickFilter, debouncedDealQuery]);
+    if (cleanRaw === debouncedRawQuery) return;
+    const rawTimer = window.setTimeout(() => {
+      setRawPoolPage(1);
+      setRawPoolCursor('');
+      setRawPoolCursorStack({});
+      setDebouncedRawQuery(cleanRaw);
+    }, 450);
+    return () => window.clearTimeout(rawTimer);
+  }, [activeTab, subTabs.deals, quickFilter, debouncedDealQuery, debouncedRawQuery]);
 
   const ensureCurrentTabLoaded = useCallback(
     (tab: MainTabId, currentSubTab: string, forceRefresh = false, targetLang: Lang = lang) => {
       if (tab === 'deals') {
-        const sub = (currentSubTab === 'must_grab' ? 'must_grab' : 'clues') as DealsSubTab;
-        if (sub === 'clues') {
-          const alreadyFetchingSameSig =
-            dealsClues.loading && dealsCluesInFlightSigRef.current === dealsCluesQuerySig;
-          const queryChanged = Boolean(
-            dealsClues.data && dealsClues.data.querySignature !== dealsCluesQuerySig
+        if (currentSubTab === 'raw') {
+          if (forceRefresh) {
+            clearRawPoolMemCache();
+          }
+          const effectiveRawDisplayLang: RawPoolDisplayLang = rawPoolLangOverride ?? targetLang;
+          const reqSig = `${rawPoolQuerySig}|p${rawPoolPage}:s${rawPoolPageSize}:c${rawPoolCursor}|${effectiveRawDisplayLang}`;
+          const alreadyFetchingSameRaw =
+            rawPool.loading && rawPoolInFlightSigRef.current === reqSig;
+          const rawChanged = Boolean(
+            rawPool.data &&
+              (rawPool.data.querySignature !== rawPoolQuerySig ||
+                rawPool.data.pagination.page !== rawPoolPage ||
+                rawPool.data.pagination.page_size !== rawPoolPageSize ||
+                rawPool.data.displayLang !== effectiveRawDisplayLang)
           );
           if (
             forceRefresh ||
-            (queryChanged && !alreadyFetchingSameSig) ||
-            (isSlotStale(dealsClues, DEALS_CACHE_TTL_MS) && !dealsClues.loading)
+            (rawChanged && !alreadyFetchingSameRaw) ||
+            (isSlotStale(rawPool, RAW_POOL_DEFAULT_CACHE_TTL_MS) && !rawPool.loading)
           ) {
-            const reqSig = dealsCluesQuerySig;
-            dealsCluesInFlightSigRef.current = reqSig;
-            const preserveExisting =
-              !queryChanged &&
-              dealsClues.data &&
-              dealsClues.data.querySignature === dealsCluesQuerySig &&
-              dealsClues.data.cards.length > DEALS_PAGE_SIZE
-                ? dealsClues.data
-                : null;
-            void loadSlot(setDealsClues, async () => {
+            rawPoolAbortRef.current?.abort();
+            const controller = new AbortController();
+            rawPoolAbortRef.current = controller;
+            rawPoolInFlightSigRef.current = reqSig;
+            void loadSlot(setRawPool, async () => {
               try {
-                return await fetchDeals('clues', {
+                return await fetchRawPool({
+                  query: debouncedRawQuery,
+                  stage: rawPoolStage,
+                  channel: rawPoolChannel,
+                  hours: rawPoolHours,
+                  page: rawPoolPage,
+                  pageSize: rawPoolPageSize,
+                  limit: rawPoolPageSize,
+                  cursor: rawPoolCursor || undefined,
                   forceRefresh,
+                  signal: controller.signal,
                   lang: targetLang,
-                  sort: dealSort,
-                  category: dealCategory,
-                  query: debouncedDealQuery,
-                  limit: DEALS_PAGE_SIZE,
-                  includeTotals: forceRefresh ? true : undefined,
-                  existingChips: dealsClues.data?.categoryChips,
-                  existingTotalCount: dealsClues.data?.totalCount,
-                  preserveExisting,
+                  displayLang: effectiveRawDisplayLang,
                 });
               } finally {
-                if (dealsCluesInFlightSigRef.current === reqSig) {
-                  dealsCluesInFlightSigRef.current = null;
+                if (rawPoolInFlightSigRef.current === reqSig) {
+                  rawPoolInFlightSigRef.current = null;
+                }
+                if (rawPoolAbortRef.current === controller) {
+                  rawPoolAbortRef.current = null;
                 }
               }
             });
           }
-        } else if (
+          return;
+        }
+
+        if (currentSubTab === 'must_grab') {
+          if (forceRefresh || (isSlotStale(dealsMustGrab, DEALS_CACHE_TTL_MS) && !dealsMustGrab.loading)) {
+            void loadSlot(setDealsMustGrab, () =>
+              fetchDeals('must_grab', { forceRefresh, lang: targetLang })
+            );
+            if (forceRefresh) clearBadge();
+          }
+          return;
+        }
+
+        const alreadyFetchingSameSig =
+          dealsClues.loading && dealsCluesInFlightSigRef.current === dealsCluesQuerySig;
+        const queryChanged = Boolean(
+          dealsClues.data && dealsClues.data.querySignature !== dealsCluesQuerySig
+        );
+        if (
           forceRefresh ||
-          (isSlotStale(dealsMustGrab, DEALS_CACHE_TTL_MS) && !dealsMustGrab.loading)
+          (queryChanged && !alreadyFetchingSameSig) ||
+          (isSlotStale(dealsClues, DEALS_CACHE_TTL_MS) && !dealsClues.loading)
         ) {
-          void loadSlot(setDealsMustGrab, () =>
-            fetchDeals('must_grab', { forceRefresh, lang: targetLang })
-          );
-          if (forceRefresh) clearBadge();
+          const reqSig = dealsCluesQuerySig;
+          dealsCluesInFlightSigRef.current = reqSig;
+          const preserveExisting =
+            !queryChanged &&
+            dealsCluesPage === 1 &&
+            dealsClues.data &&
+            dealsClues.data.querySignature === dealsCluesQuerySig &&
+            dealsClues.data.cards.length > dealsCluesPageSize
+              ? dealsClues.data
+              : null;
+          void loadSlot(setDealsClues, async () => {
+            try {
+              return await fetchDeals('clues', {
+                forceRefresh,
+                lang: targetLang,
+                sort: dealSort,
+                category: dealCategory,
+                query: debouncedDealQuery,
+                quickMode: dealQuickMode,
+                page: dealsCluesPage,
+                pageSize: dealsCluesPageSize,
+                limit: dealsCluesPageSize,
+                includeTotals: forceRefresh && dealsCluesPage === 1 ? true : undefined,
+                existingChips: dealsClues.data?.categoryChips,
+                existingTotalCount: dealsClues.data?.totalCount,
+                preserveExisting,
+              });
+            } finally {
+              if (dealsCluesInFlightSigRef.current === reqSig) {
+                dealsCluesInFlightSigRef.current = null;
+              }
+            }
+          });
         }
         return;
       }
@@ -527,7 +724,43 @@ export const App: React.FC = () => {
         return;
       }
       if (tab === 'nav') {
-        if (forceRefresh || (isSlotStale(navData, CACHE_TTL_MS) && !navData.loading)) {
+        if (currentSubTab === 'go') {
+          if (forceRefresh) {
+            clearGoSearchCache();
+          }
+          if (forceRefresh || (isSlotStale(goMeta, GO_CACHE_TTL_MS) && !goMeta.loading)) {
+            void loadSlot(setGoMeta, () => fetchGoMeta({ forceRefresh }));
+          }
+          const alreadyFetchingSameBoard =
+            goBoard.loading && goBoardInFlightSigRef.current === goBoardQuerySig;
+          const boardQueryChanged = Boolean(
+            goBoard.data && goBoard.data.querySignature !== goBoardQuerySig
+          );
+          if (
+            forceRefresh ||
+            (boardQueryChanged && !alreadyFetchingSameBoard) ||
+            (isSlotStale(goBoard, GO_CACHE_TTL_MS) && !goBoard.loading)
+          ) {
+            const reqSig = goBoardQuerySig;
+            goBoardInFlightSigRef.current = reqSig;
+            void loadSlot(setGoBoard, async () => {
+              try {
+                return await fetchGoBoard(effectiveGoSlug, {
+                  category: effectiveGoCategory,
+                  group: effectiveGoGroup,
+                  page: 1,
+                  limit: GO_BOARD_PAGE_SIZE,
+                  forceRefresh,
+                  lang: targetLang,
+                });
+              } finally {
+                if (goBoardInFlightSigRef.current === reqSig) {
+                  goBoardInFlightSigRef.current = null;
+                }
+              }
+            });
+          }
+        } else if (forceRefresh || (isSlotStale(navData, CACHE_TTL_MS) && !navData.loading)) {
           void loadSlot(setNavData, () => fetchNavBootstrap({ forceRefresh, lang: targetLang }));
         }
         return;
@@ -569,63 +802,229 @@ export const App: React.FC = () => {
       cloudCn,
       cloudGlobal,
       dealsClues,
+      dealsCluesPage,
+      dealsCluesPageSize,
       dealsCluesQuerySig,
       dealCategory,
+      dealQuickMode,
       dealSort,
       debouncedDealQuery,
+      debouncedRawQuery,
       dealsMustGrab,
+      effectiveGoCategory,
+      effectiveGoGroup,
+      effectiveGoSlug,
+      goBoard,
+      goBoardQuerySig,
+      goMeta,
       lang,
       loadSlot,
       navData,
       rankingsData,
+      rawPool,
+      rawPoolChannel,
+      rawPoolCursor,
+      rawPoolHours,
+      rawPoolLangOverride,
+      rawPoolPage,
+      rawPoolPageSize,
+      rawPoolQuerySig,
+      rawPoolStage,
       resetData,
       trendingData,
     ]
   );
 
-  const handleLoadMoreDeals = useCallback(async () => {
-    const current = dealsClues.data;
+  const scrollMainToTop = useCallback(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  const handleDealsCluesPageChange = useCallback(
+    (nextPage: number) => {
+      const safePage = Math.max(1, Math.floor(nextPage));
+      setDealsCluesPage(safePage);
+      scrollMainToTop();
+    },
+    [scrollMainToTop]
+  );
+
+  const handleDealsCluesPageSizeChange = useCallback(
+    (nextSize: PageSizeOption) => {
+      setDealsCluesPage(1);
+      setDealsCluesPageSize(nextSize);
+      scrollMainToTop();
+    },
+    [scrollMainToTop]
+  );
+
+  const handleRawPoolPageChange = useCallback(
+    (nextPage: number) => {
+      const maxJump =
+        rawPool.data?.pagination.max_jump_page ??
+        Math.floor(5000 / rawPoolPageSize) + 1;
+      const clamped = Math.min(Math.max(1, maxJump), Math.max(1, Math.floor(nextPage)));
+      setRawPoolCursor('');
+      setRawPoolCursorStack({});
+      setRawPoolPage(clamped);
+      scrollMainToTop();
+    },
+    [rawPool.data?.pagination.max_jump_page, rawPoolPageSize, scrollMainToTop]
+  );
+
+  const handleRawPoolPageSizeChange = useCallback(
+    (nextSize: PageSizeOption) => {
+      setRawPoolCursor('');
+      setRawPoolCursorStack({});
+      setRawPoolPage(1);
+      setRawPoolPageSize(nextSize);
+      scrollMainToTop();
+    },
+    [scrollMainToTop]
+  );
+
+  const handleRawPoolNextCursor = useCallback(() => {
+    const nextCursor = rawPool.data?.pagination.next_cursor;
+    if (!nextCursor) {
+      handleRawPoolPageChange(rawPoolPage + 1);
+      return;
+    }
+    const nextPage = rawPoolPage + 1;
+    setRawPoolCursorStack((prev) => ({
+      ...prev,
+      [rawPoolPage]: rawPoolCursor,
+      [nextPage]: nextCursor,
+    }));
+    setRawPoolCursor(nextCursor);
+    setRawPoolPage(nextPage);
+    scrollMainToTop();
+  }, [
+    rawPool.data?.pagination.next_cursor,
+    rawPoolPage,
+    rawPoolCursor,
+    handleRawPoolPageChange,
+    scrollMainToTop,
+  ]);
+
+  const handleRawPoolPrevCursor = useCallback(() => {
+    const maxJump =
+      rawPool.data?.pagination.max_jump_page ??
+      Math.floor(5000 / rawPoolPageSize) + 1;
+    const prevPage = Math.max(1, rawPoolPage - 1);
+    if (prevPage <= maxJump) {
+      handleRawPoolPageChange(prevPage);
+      return;
+    }
+    const prevCursor = rawPoolCursorStack[prevPage] ?? '';
+    setRawPoolCursor(prevCursor);
+    setRawPoolPage(prevPage);
+    scrollMainToTop();
+  }, [
+    rawPool.data?.pagination.max_jump_page,
+    rawPoolPageSize,
+    rawPoolPage,
+    rawPoolCursorStack,
+    handleRawPoolPageChange,
+    scrollMainToTop,
+  ]);
+
+  const handleLoadMoreGoBoard = useCallback(async () => {
+    const current = goBoard.data;
     if (
-      dealsLoadingMore ||
-      dealsClues.loading ||
+      goLoadingMore ||
+      goBoard.loading ||
       !current ||
       !current.hasMore ||
-      current.querySignature !== dealsCluesQuerySig
+      current.querySignature !== goBoardQuerySig
     ) {
       return;
     }
     const expectedSig = current.querySignature;
-    setDealsLoadingMore(true);
+    setGoLoadingMore(true);
     try {
-      const next = await fetchMoreDeals(current, {
-        lang,
-        sort: dealSort,
-        category: dealCategory,
-        query: debouncedDealQuery,
-        limit: DEALS_PAGE_SIZE,
-      });
-      setDealsClues((prev) => {
+      const next = await fetchMoreGoBoard(current, { lang });
+      setGoBoard((prev) => {
         if (!prev.data || prev.data.querySignature !== expectedSig) return prev;
         return { data: next, loading: false, error: null };
       });
     } catch (err) {
-      setDealsClues((prev) => ({
+      setGoBoard((prev) => ({
         ...prev,
         error: err instanceof Error ? err.message : '加载更多失败',
       }));
     } finally {
-      setDealsLoadingMore(false);
+      setGoLoadingMore(false);
     }
-  }, [
-    dealsClues.data,
-    dealsClues.loading,
-    dealsLoadingMore,
-    dealsCluesQuerySig,
-    lang,
-    dealSort,
-    dealCategory,
-    debouncedDealQuery,
-  ]);
+  }, [goBoard.data, goBoard.loading, goLoadingMore, goBoardQuerySig, lang]);
+
+  // Lazily warm local Fuli navData when searching inside 全量导航
+  useEffect(() => {
+    if (
+      activeTab === 'nav' &&
+      subTabs.nav !== 'favs' &&
+      quickFilter.trim().length >= 1 &&
+      isSlotStale(navData, CACHE_TTL_MS) &&
+      !navData.loading
+    ) {
+      void loadSlot(setNavData, () => fetchNavBootstrap({ forceRefresh: false, lang }));
+    }
+  }, [activeTab, subTabs.nav, quickFilter, navData, lang, loadSlot]);
+
+  // 300ms debounced federated /go/api/search alongside instant local Fuli filtering
+  useEffect(() => {
+    const isNavFederated =
+      activeTab === 'nav' && subTabs.nav !== 'favs' && !calendarOpen && searchState === null;
+    const q = quickFilter.trim();
+    if (!isNavFederated || q.length < 1) {
+      setGoSearchState((prev) =>
+        prev.query === '' && !prev.loading && prev.cards.length === 0 && !prev.degradedMessage
+          ? prev
+          : { query: '', cards: [], loading: false, degradedMessage: null }
+      );
+      return;
+    }
+
+    const controller = new AbortController();
+    setGoSearchState((prev) => ({
+      query: q,
+      cards: prev.query === q ? prev.cards : [],
+      loading: true,
+      degradedMessage: null,
+    }));
+
+    const timer = window.setTimeout(() => {
+      void searchGoNav(q, {
+        limit: GO_SEARCH_LIMIT,
+        signal: controller.signal,
+        lang,
+        bypassCache: goSearchRetryTick > 0,
+      })
+        .then((res) => {
+          if (controller.signal.aborted) return;
+          setGoSearchState({
+            query: q,
+            cards: res.cards,
+            loading: false,
+            degradedMessage: null,
+          });
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return;
+          setGoSearchState({
+            query: q,
+            cards: [],
+            loading: false,
+            degradedMessage: t(lang, 'navGoDegradedBusy'),
+          });
+        });
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeTab, subTabs.nav, calendarOpen, searchState, quickFilter, lang, goSearchRetryTick]);
 
   useEffect(() => {
     if (!prefsLoaded) return;
@@ -703,7 +1102,7 @@ export const App: React.FC = () => {
       if (areaName !== 'local') return;
       const { activeTab: tab, subTabs: subs, lang: l, ensureCurrentTabLoaded: load } =
         refreshCtxRef.current;
-      if (changes.laly_badge_latest_ids && tab === 'deals') {
+      if (changes.laly_badge_latest_ids && tab === 'deals' && subs.deals !== 'raw') {
         load('deals', subs.deals, true, l);
       }
       if (changes.laly_deals_latest_head_id && tab === 'deals' && subs.deals === 'clues') {
@@ -744,6 +1143,7 @@ export const App: React.FC = () => {
   const handleToggleLang = () => {
     const nextLang: Lang = lang === 'zh' ? 'en' : 'zh';
     setLangPref(nextLang);
+    setRawPoolLangOverride(null);
     setAiBoard('all');
     void saveUiPrefs({ langPref: nextLang });
 
@@ -758,7 +1158,10 @@ export const App: React.FC = () => {
             sort: dealSort,
             category: dealCategory,
             query: debouncedDealQuery,
-            limit: DEALS_PAGE_SIZE,
+            quickMode: dealQuickMode,
+            page: dealsCluesPage,
+            pageSize: dealsCluesPageSize,
+            limit: dealsCluesPageSize,
           });
         } finally {
           if (dealsCluesInFlightSigRef.current === reqSig) {
@@ -771,6 +1174,31 @@ export const App: React.FC = () => {
       void loadSlot(setDealsMustGrab, () =>
         fetchDeals('must_grab', { forceRefresh: false, lang: nextLang })
       );
+    }
+    if (rawPool.data) {
+      const reqSig = `${rawPoolQuerySig}|p${rawPoolPage}:s${rawPoolPageSize}:c${rawPoolCursor}|${nextLang}`;
+      rawPoolInFlightSigRef.current = reqSig;
+      void loadSlot(setRawPool, async () => {
+        try {
+          return await fetchRawPool({
+            query: debouncedRawQuery,
+            stage: rawPoolStage,
+            channel: rawPoolChannel,
+            hours: rawPoolHours,
+            page: rawPoolPage,
+            pageSize: rawPoolPageSize,
+            limit: rawPoolPageSize,
+            cursor: rawPoolCursor || undefined,
+            forceRefresh: false,
+            lang: nextLang,
+            displayLang: nextLang,
+          });
+        } finally {
+          if (rawPoolInFlightSigRef.current === reqSig) {
+            rawPoolInFlightSigRef.current = null;
+          }
+        }
+      });
     }
     if (aiCn.data) {
       void loadSlot(setAiCn, () => fetchAiGuide('cn', { forceRefresh: false, lang: nextLang }));
@@ -792,6 +1220,26 @@ export const App: React.FC = () => {
     }
     if (navData.data) {
       void loadSlot(setNavData, () => fetchNavBootstrap({ forceRefresh: false, lang: nextLang }));
+    }
+    if (goBoard.data) {
+      const reqSig = goBoardQuerySig;
+      goBoardInFlightSigRef.current = reqSig;
+      void loadSlot(setGoBoard, async () => {
+        try {
+          return await fetchGoBoard(effectiveGoSlug, {
+            category: effectiveGoCategory,
+            group: effectiveGoGroup,
+            page: 1,
+            limit: GO_BOARD_PAGE_SIZE,
+            forceRefresh: false,
+            lang: nextLang,
+          });
+        } finally {
+          if (goBoardInFlightSigRef.current === reqSig) {
+            goBoardInFlightSigRef.current = null;
+          }
+        }
+      });
     }
     if (blogData.data) {
       void loadSlot(setBlogData, () => fetchBlogPosts({ forceRefresh: false, lang: nextLang }));
@@ -824,15 +1272,20 @@ export const App: React.FC = () => {
   }, [claimBadges]);
   const navIconByHost = useMemo(() => {
     const map = new Map<string, string>();
-    for (const c of navData.data?.allCards ?? []) {
-      if (!c.url || !c.iconUrl) continue;
-      const host = extractHostname(c.url);
-      if (host && !map.has(host)) {
-        map.set(host, c.iconUrl);
+    const addCards = (list?: RadarCard[]) => {
+      for (const c of list ?? []) {
+        if (!c.url || !c.iconUrl) continue;
+        const host = extractHostname(c.url);
+        if (host && !map.has(host)) {
+          map.set(host, c.iconUrl);
+        }
       }
-    }
+    };
+    addCards(navData.data?.allCards);
+    addCards(goBoard.data?.cards);
+    addCards(goSearchState.cards);
     return map;
-  }, [navData.data]);
+  }, [navData.data, goBoard.data, goSearchState.cards]);
   const savedRepoFavs = useMemo(
     () => favorites.filter((f) => f.item_type === 'repo'),
     [favorites]
@@ -850,6 +1303,7 @@ export const App: React.FC = () => {
     const sub = subTabs[activeTab];
     switch (activeTab) {
       case 'deals':
+        if (sub === 'raw') return rawPool.data?.cards ?? [];
         return sub === 'must_grab'
           ? (dealsMustGrab.data?.cards ?? [])
           : (dealsClues.data?.cards ?? []);
@@ -872,11 +1326,30 @@ export const App: React.FC = () => {
       case 'cloud-global':
         return cloudGlobal.data?.cards ?? [];
       case 'nav': {
-        const all = navData.data?.allCards ?? [];
-        if (sub === 'favs') {
-          return all.filter((c) => c.favKey && favoritedKeys.has(c.favKey));
+        if (sub === 'go') {
+          return goBoard.data?.cards ?? [];
         }
-        return all;
+        const fuliAll = navData.data?.allCards ?? [];
+        if (sub === 'favs') {
+          const favCards = fuliAll.filter((c) => c.favKey && favoritedKeys.has(c.favKey));
+          const presentKeys = new Set(favCards.map((c) => c.favKey).filter(Boolean));
+          const extraSiteCards: RadarCard[] = favorites
+            .filter((f) => f.item_type === 'site' && !presentKeys.has(f.item_key))
+            .map((f) => {
+              const goLabel = lang === 'zh' ? '全量导航' : 'Full Directory';
+              return {
+                id: `nav:fav:${f.item_key}`,
+                title: f.title || f.url,
+                badges: [{ text: goLabel, tone: 'blue' }],
+                url: f.url,
+                favKey: f.item_key,
+                filterKeys: {},
+                searchText: [f.title, f.url, f.source_site].filter(Boolean).join(' ').toLowerCase(),
+              };
+            });
+          return [...favCards, ...extraSiteCards];
+        }
+        return fuliAll;
       }
       case 'trending':
         return (trendingData.data?.items ?? []).map((item) => trendingRepoToSearchCard(item, lang));
@@ -904,11 +1377,14 @@ export const App: React.FC = () => {
     subTabs,
     dealsClues.data,
     dealsMustGrab.data,
+    rawPool.data,
     aiCn.data,
     aiGlobal.data,
     cloudCn.data,
     cloudGlobal.data,
+    goBoard.data,
     navData.data,
+    favorites,
     favoritedKeys,
     trendingData.data,
     lang,
@@ -922,11 +1398,20 @@ export const App: React.FC = () => {
       return { fetchedAt: null, loading: false, error: null };
     }
     const sub = subTabs[activeTab];
+    if (activeTab === 'nav' && sub === 'go') {
+      return {
+        fetchedAt: goBoard.data?.fetchedAt ?? goMeta.data?.fetchedAt ?? null,
+        loading: goMeta.loading || goBoard.loading,
+        error: goMeta.error ?? goBoard.error ?? null,
+      };
+    }
     const slot: AsyncSlot<{ fetchedAt: number }> | undefined =
       activeTab === 'deals'
-        ? sub === 'must_grab'
-          ? dealsMustGrab
-          : dealsClues
+        ? sub === 'raw'
+          ? rawPool
+          : sub === 'must_grab'
+            ? dealsMustGrab
+            : dealsClues
         : activeTab === 'reset'
           ? resetData
           : activeTab === 'rankings'
@@ -954,12 +1439,15 @@ export const App: React.FC = () => {
     subTabs,
     dealsClues,
     dealsMustGrab,
+    rawPool,
     resetData,
     rankingsData,
     aiCn,
     aiGlobal,
     cloudCn,
     cloudGlobal,
+    goBoard,
+    goMeta,
     navData,
     trendingData,
     blogData,
@@ -970,11 +1458,20 @@ export const App: React.FC = () => {
     setSearchState(null);
     setQuickFilter('');
     setDealCategory('all');
+    setDealQuickMode('all');
+    setDealsCluesPage(1);
+    setRawPoolChannel('');
+    setRawPoolStage('');
+    setRawPoolHours(0);
+    setRawPoolPage(1);
+    setRawPoolCursor('');
+    setRawPoolCursorStack({});
     setAiBenefitKind('all');
     setAiBoard('all');
     setCloudKind('all');
     setCloudStatus('all');
     setNavTag('all');
+    setGoSubFilter('all');
     setTrendingLang('all');
     setBlogCategory('all');
     setBlogTag('all');
@@ -995,9 +1492,18 @@ export const App: React.FC = () => {
     });
     setQuickFilter('');
     setDealCategory('all');
+    setDealQuickMode('all');
+    setDealsCluesPage(1);
+    setRawPoolChannel('');
+    setRawPoolStage('');
+    setRawPoolHours(0);
+    setRawPoolPage(1);
+    setRawPoolCursor('');
+    setRawPoolCursorStack({});
     setAiBenefitKind('all');
     setAiBoard('all');
     setNavTag('all');
+    setGoSubFilter('all');
     setTrendingLang('all');
     setBlogCategory('all');
     setBlogTag('all');
@@ -1008,6 +1514,29 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleJumpToRawPool = useCallback((rawQuery: string) => {
+    const cleanQ = clampRawPoolQuery(rawQuery);
+    setCalendarOpen(false);
+    setSearchState(null);
+    setActiveTab('deals');
+    setSubTabs((prev) => {
+      const next = { ...prev, deals: 'raw' };
+      void saveUiPrefs({ activeTab: 'deals', activeSubTabs: next });
+      return next;
+    });
+    setRawPoolChannel('');
+    setRawPoolStage('');
+    setRawPoolHours(0);
+    setRawPoolPage(1);
+    setRawPoolCursor('');
+    setRawPoolCursorStack({});
+    setQuickFilter(cleanQ);
+    setDebouncedRawQuery(cleanQ);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, []);
+
   const handleEngineChange = (eng: SearchEngineId) => {
     setSearchEngine(eng);
     void saveUiPrefs({ searchEngine: eng });
@@ -1016,6 +1545,7 @@ export const App: React.FC = () => {
   const handleDealSortChange = (nextSort: string) => {
     const mode = nextSort as DealSortMode;
     setDealSort(mode);
+    setDealsCluesPage(1);
     void saveUiPrefs({ dealSort: mode });
   };
 
@@ -1114,6 +1644,35 @@ export const App: React.FC = () => {
         limit: 25,
         accessToken: effectiveJwt,
       });
+
+      if (data.mode === 'public') {
+        try {
+          const publicRaw = await fetchRawPool({
+            query: q,
+            limit: RAW_POOL_PAGE_SIZE,
+            lang,
+          });
+          setSearchState({
+            mode: 'penetrate',
+            query: q,
+            loading: false,
+            data,
+            publicRawCards: publicRaw.cards,
+            publicRawTotal: publicRaw.total,
+          });
+        } catch (rawErr) {
+          setSearchState({
+            mode: 'penetrate',
+            query: q,
+            loading: false,
+            data,
+            publicRawError:
+              rawErr instanceof Error ? rawErr.message : 'Public raw pool unavailable',
+          });
+        }
+        return;
+      }
+
       setSearchState({
         mode: 'penetrate',
         query: q,
@@ -1501,10 +2060,46 @@ export const App: React.FC = () => {
       return;
     }
 
+    const tabLabel = MAIN_TAB_LABELS[lang][activeTab];
+
+    if (activeTab === 'nav') {
+      const fuliLocal = (navData.data?.allCards ?? []).filter((c) =>
+        matchesNavTokens(c.searchText, q)
+      );
+      if (isSlotStale(navData, CACHE_TTL_MS) && !navData.loading) {
+        void loadSlot(setNavData, () => fetchNavBootstrap({ forceRefresh: false, lang }));
+      }
+      enterOverlaySearch({
+        mode: 'pool',
+        query: q,
+        cards: mergeNavSearchResults(fuliLocal, [], lang).allCards,
+        sourceLabel: tabLabel,
+      });
+      void searchGoNav(q, { limit: GO_SEARCH_LIMIT, lang })
+        .then((res) => {
+          setSearchState((prev) =>
+            prev && prev.mode === 'pool' && prev.query === q
+              ? {
+                  ...prev,
+                  cards: mergeNavSearchResults(fuliLocal, res.cards, lang).allCards,
+                  notice: undefined,
+                }
+              : prev
+          );
+        })
+        .catch(() => {
+          setSearchState((prev) =>
+            prev && prev.mode === 'pool' && prev.query === q
+              ? { ...prev, notice: t(lang, 'navGoDegradedBusy') }
+              : prev
+          );
+        });
+      return;
+    }
+
     const needle = normalizeSearch(q);
     const matched = currentPoolCards.filter((c) => c.searchText.includes(needle));
     const ordered = activeTab === 'deals' ? sortDealCards(matched, dealSort) : matched;
-    const tabLabel = MAIN_TAB_LABELS[lang][activeTab];
     enterOverlaySearch({
       mode: 'pool',
       query: q,
@@ -1515,6 +2110,7 @@ export const App: React.FC = () => {
       void fetchDeals('clues', {
         query: q,
         sort: dealSort,
+        quickMode: dealQuickMode,
         lang,
         forceRefresh: true,
         limit: DEALS_PAGE_SIZE,
@@ -1531,6 +2127,22 @@ export const App: React.FC = () => {
         })
         .catch(() => {
           // Keep instant local matches if live search query fails
+        });
+    } else if (activeTab === 'deals' && subTabs.deals === 'raw') {
+      void fetchRawPool({
+        query: q,
+        limit: RAW_POOL_PAGE_SIZE,
+        lang,
+      })
+        .then((res) => {
+          setSearchState((prev) =>
+            prev && prev.mode === 'pool' && prev.query === q
+              ? { ...prev, cards: res.cards }
+              : prev
+          );
+        })
+        .catch(() => {
+          // Keep local matches on rate-limit
         });
     }
   };
@@ -1605,6 +2217,33 @@ export const App: React.FC = () => {
     return sortTrendingRepos(filtered, trendingSort);
   }, [trendingData.data, quickFilter, trendingLang, trendingSort]);
 
+  const isNavFederatedSearchActive =
+    activeTab === 'nav' && subTabs.nav !== 'favs' && quickFilter.trim().length >= 1;
+
+  const navFederatedSearch = useMemo(() => {
+    if (!isNavFederatedSearchActive) {
+      return { goCards: [], fuliCards: [], allCards: [], totalCount: 0 };
+    }
+    const q = quickFilter.trim();
+    const localFuli = (navData.data?.allCards ?? []).filter((card) => {
+      if (subTabs.nav !== 'go' && navTag !== 'all' && !(card.filterKeys.tags ?? []).includes(navTag)) {
+        return false;
+      }
+      return matchesNavTokens(card.searchText, q);
+    });
+    const remoteGo = goSearchState.query === q ? goSearchState.cards : [];
+    return mergeNavSearchResults(localFuli, remoteGo, lang);
+  }, [
+    isNavFederatedSearchActive,
+    quickFilter,
+    navData.data,
+    subTabs.nav,
+    navTag,
+    goSearchState.query,
+    goSearchState.cards,
+    lang,
+  ]);
+
   // Filtered + sorted cards for current Tab + SubTab + Chips + QuickFilter
   const filteredCards = useMemo<RadarCard[]>(() => {
     const q = normalizeSearch(quickFilter);
@@ -1624,9 +2263,23 @@ export const App: React.FC = () => {
         : serverFiltered;
     }
 
+    if (
+      activeTab === 'deals' &&
+      sub === 'raw' &&
+      rawPool.data?.querySignature === rawPoolQuerySig
+    ) {
+      return currentPoolCards;
+    }
+
+    if (activeTab === 'nav' && sub === 'go' && !q) {
+      return goBoard.data?.cards ?? [];
+    }
+
     const filtered = currentPoolCards.filter((card) => {
       if (activeTab === 'deals') {
-        if (dealCategory !== 'all' && card.filterKeys.category !== dealCategory) return false;
+        if (sub !== 'raw' && dealCategory !== 'all' && card.filterKeys.category !== dealCategory) {
+          return false;
+        }
       } else if (activeTab === 'ai-cn' || activeTab === 'ai-global') {
         if (sub === 'benefits' && aiBenefitKind !== 'all') {
           if (aiBenefitKind === 'daily' && !card.filterKeys.daily) return false;
@@ -1637,7 +2290,10 @@ export const App: React.FC = () => {
         if (cloudKind !== 'all' && card.filterKeys.kind !== cloudKind) return false;
         if (cloudStatus !== 'all' && card.filterKeys.status !== cloudStatus) return false;
       } else if (activeTab === 'nav') {
-        if (navTag !== 'all' && !(card.filterKeys.tags ?? []).includes(navTag)) return false;
+        if (sub !== 'go' && navTag !== 'all' && !(card.filterKeys.tags ?? []).includes(navTag)) {
+          return false;
+        }
+        return matchesNavTokens(card.searchText, quickFilter);
       } else if (activeTab === 'blog') {
         if (blogCategory !== 'all' && !(card.filterKeys.boards ?? []).includes(blogCategory)) {
           return false;
@@ -1654,7 +2310,7 @@ export const App: React.FC = () => {
       return true;
     });
 
-    if (activeTab === 'deals') {
+    if (activeTab === 'deals' && sub !== 'raw') {
       return sortDealCards(filtered, dealSort);
     }
     if (activeTab === 'blog') {
@@ -1667,7 +2323,10 @@ export const App: React.FC = () => {
     currentPoolCards,
     dealsClues.data?.querySignature,
     dealsCluesQuerySig,
+    rawPool.data?.querySignature,
+    rawPoolQuerySig,
     debouncedDealQuery,
+    goBoard.data?.cards,
     quickFilter,
     dealCategory,
     dealSort,
@@ -1687,19 +2346,89 @@ export const App: React.FC = () => {
     const sub = subTabs[activeTab];
 
     if (activeTab === 'deals') {
-      const activeData = sub === 'must_grab' ? dealsMustGrab.data : dealsClues.data;
       const subTabsList: SubTabOption[] = [
         {
           key: 'clues',
-          label: lang === 'zh' ? '福利线索' : 'Clues',
+          label: t(lang, 'dealsCluesTab'),
           count: dealsClues.data?.totalCount,
         },
         {
+          key: 'raw',
+          label: t(lang, 'dealsRawTab'),
+          count: rawPool.data?.meta.total ?? dealsClues.data?.rawPoolTotal,
+        },
+        {
           key: 'must_grab',
-          label: lang === 'zh' ? '今日必抢' : 'Must Grab',
+          label: t(lang, 'dealsMustGrabTab'),
           count: dealsMustGrab.data?.totalCount,
         },
       ];
+
+      if (sub === 'raw') {
+        const byChannel = rawPool.data?.meta.by_channel;
+        const channelChips: FilterChip[] = RAW_POOL_CHANNELS.map((ch) => ({
+          key: ch,
+          label: getRawPoolChannelLabel(ch, lang),
+          count:
+            byChannel && typeof byChannel[ch] === 'number'
+              ? byChannel[ch]
+              : (rawPool.data?.cards ?? []).filter((c) => c.filterKeys.status === ch).length,
+        }));
+        const stageChips: FilterChip[] = [
+          {
+            key: 'raw_only',
+            label: t(lang, 'rawPoolStageRawOnly'),
+            count: rawPool.data?.meta.raw_only_total ?? 0,
+          },
+          {
+            key: 'refined',
+            label: t(lang, 'rawPoolStageRefined'),
+            count: rawPool.data?.meta.refined_total ?? 0,
+          },
+        ];
+        const hoursOptions: SortOption[] = [
+          { key: '0', label: t(lang, 'rawPoolHoursAll') },
+          { key: '24', label: t(lang, 'rawPoolHours24') },
+          { key: '72', label: t(lang, 'rawPoolHours72') },
+          { key: '168', label: t(lang, 'rawPoolHours168') },
+          { key: '720', label: t(lang, 'rawPoolHours720') },
+        ];
+        return {
+          subTabs: subTabsList,
+          activeSubTab: 'raw',
+          onSelectSubTab: handleSelectSubTab,
+          sortOptions: hoursOptions,
+          activeSort: String(rawPoolHours),
+          onSelectSort: (val: string) => {
+            setRawPoolPage(1);
+            setRawPoolCursor('');
+            setRawPoolCursorStack({});
+            setRawPoolHours(Number(val) as RawPoolHours);
+          },
+          primaryChips: channelChips,
+          activePrimary: rawPoolChannel || 'all',
+          onSelectPrimary: (k: string) => {
+            setRawPoolPage(1);
+            setRawPoolCursor('');
+            setRawPoolCursorStack({});
+            setRawPoolChannel(k === 'all' ? '' : (k as RawPoolChannel));
+          },
+          primaryAllLabel: t(lang, 'rawPoolAllChannels'),
+          primaryAllCount: rawPool.data?.total ?? rawPool.data?.meta.total,
+          secondaryChips: stageChips,
+          activeSecondary: rawPoolStage || 'all',
+          onSelectSecondary: (k: string) => {
+            setRawPoolPage(1);
+            setRawPoolCursor('');
+            setRawPoolCursorStack({});
+            setRawPoolStage(k === 'all' ? '' : (k as RawPoolStage));
+          },
+          secondaryLabel: t(lang, 'rawPoolStagePrefix'),
+          quickPlaceholder: t(lang, 'rawPoolPlaceholder'),
+        };
+      }
+
+      const activeData = sub === 'must_grab' ? dealsMustGrab.data : dealsClues.data;
       const sortLabels = DEAL_SORT_LABELS[lang];
       const sortOptions: SortOption[] = [
         { key: 'newest', label: sortLabels.newest },
@@ -1707,6 +2436,14 @@ export const App: React.FC = () => {
         { key: 'expires', label: sortLabels.expires },
         { key: 'server', label: sortLabels.server },
       ];
+      const quickChips: FilterChip[] | undefined =
+        sub === 'clues'
+          ? [
+              { key: 'freebie', label: t(lang, 'dealQuickFreebie'), count: 0 },
+              { key: 'social', label: t(lang, 'dealQuickSocial'), count: 0 },
+              { key: 'has_code', label: t(lang, 'dealQuickHasCode'), count: 0 },
+            ]
+          : undefined;
       return {
         subTabs: subTabsList,
         activeSubTab: sub,
@@ -1716,9 +2453,19 @@ export const App: React.FC = () => {
         onSelectSort: handleDealSortChange,
         primaryChips: activeData?.categoryChips ?? [],
         activePrimary: dealCategory,
-        onSelectPrimary: setDealCategory,
+        onSelectPrimary: (k: string) => {
+          setDealsCluesPage(1);
+          setDealCategory(k);
+        },
         primaryAllLabel: t(lang, 'allCategories'),
         primaryAllCount: activeData?.totalCount,
+        secondaryChips: quickChips,
+        activeSecondary: dealQuickMode === 'all' ? 'all' : dealQuickMode,
+        onSelectSecondary: (k: string) => {
+          setDealsCluesPage(1);
+          setDealQuickMode(k === 'all' ? 'all' : (k as DealQuickMode));
+        },
+        secondaryLabel: t(lang, 'dealQuickPrefix'),
         quickPlaceholder: t(lang, 'quickPlaceholderDeals'),
       };
     }
@@ -1973,21 +2720,77 @@ export const App: React.FC = () => {
       };
     }
 
-    const navSub = sub === 'all' || sub === 'favs' ? sub : 'tree';
+    const navSub = sub === 'go' || sub === 'all' || sub === 'favs' ? sub : 'tree';
     const data = navData.data;
-    const navFavCount = (data?.allCards ?? []).filter(
-      (c) => c.favKey && favoritedKeys.has(c.favKey)
-    ).length;
-    return {
-      subTabs: [
-        {
-          key: 'tree',
-          label: lang === 'zh' ? '分类树' : 'Categories',
-          count: data?.treeGroups.length,
+    const navFavCount = favorites.filter((f) => f.item_type === 'site').length;
+
+    const goPrimaryChips: FilterChip[] = (goMeta.data?.boards ?? []).map((b) => ({
+      key: b.slug,
+      label: b.emoji ? `${b.emoji} ${b.name}` : b.name,
+      count: b.count,
+    }));
+
+    const rawGoSubChips: FilterChip[] = activeGoBoardMeta
+      ? activeGoBoardMeta.has_two_tier
+        ? (activeGoBoardMeta.categories ?? []).map((c) => ({
+            key: c.name,
+            label: c.name,
+            count: c.count,
+          }))
+        : (activeGoBoardMeta.groups ?? []).map((g) => ({
+            key: g.name,
+            label: g.name,
+            count: g.count,
+          }))
+      : [];
+
+    const navSubTabs: SubTabOption[] = [
+      {
+        key: 'tree',
+        label: t(lang, 'navFuliTreeTab'),
+        count: data?.totalSites,
+      },
+      {
+        key: 'go',
+        label: t(lang, 'navGoFullTab'),
+        count: goMeta.data?.activeTotal,
+      },
+      {
+        key: 'all',
+        label: t(lang, 'navFuliAllTab'),
+        count: data?.totalSites,
+      },
+      {
+        key: 'favs',
+        label: `${t(lang, 'navFavoritesTab')} ★`,
+        count: navFavCount,
+      },
+    ];
+
+    if (navSub === 'go') {
+      return {
+        subTabs: navSubTabs,
+        activeSubTab: navSub,
+        onSelectSubTab: handleSelectSubTab,
+        primaryChips: goPrimaryChips,
+        activePrimary: effectiveGoSlug,
+        onSelectPrimary: (slug: string) => {
+          setGoBoardSlug(slug);
+          setGoSubFilter('all');
         },
-        { key: 'all', label: lang === 'zh' ? '全量' : 'All Sites', count: data?.totalSites },
-        { key: 'favs', label: `${t(lang, 'navFavoritesTab')} ★`, count: navFavCount },
-      ],
+        hidePrimaryAll: true,
+        secondaryChips: rawGoSubChips.length > 1 ? rawGoSubChips : [],
+        activeSecondary: goSubFilter,
+        onSelectSecondary: setGoSubFilter,
+        secondaryLabel: activeGoBoardMeta?.has_two_tier
+          ? t(lang, 'navGoCategoriesLabel')
+          : t(lang, 'navGoGroupsLabel'),
+        quickPlaceholder: t(lang, 'quickPlaceholderNav'),
+      };
+    }
+
+    return {
+      subTabs: navSubTabs,
       activeSubTab: navSub,
       onSelectSubTab: handleSelectSubTab,
       primaryChips: data?.topTagChips ?? [],
@@ -2003,7 +2806,12 @@ export const App: React.FC = () => {
     subTabs,
     dealsClues.data,
     dealsMustGrab.data,
+    rawPool.data,
+    rawPoolChannel,
+    rawPoolStage,
+    rawPoolHours,
     dealCategory,
+    dealQuickMode,
     dealSort,
     aiCn.data,
     aiGlobal.data,
@@ -2014,8 +2822,12 @@ export const App: React.FC = () => {
     cloudKind,
     cloudStatus,
     navData.data,
+    goMeta.data,
+    activeGoBoardMeta,
+    effectiveGoSlug,
+    goSubFilter,
     navTag,
-    favoritedKeys,
+    favorites,
     trendingData.data,
     trendingLang,
     trendingSort,
@@ -2068,6 +2880,22 @@ export const App: React.FC = () => {
           navIconByHost={navIconByHost}
           onSyncCloud={() => void runCloudFavoriteSync()}
           onRemoveFavorite={(item) => void handleRemoveSavedFavorite(item)}
+        />
+      );
+    }
+
+    if (isNavFederatedSearchActive) {
+      return (
+        <NavFederatedSearchView
+          lang={lang}
+          query={quickFilter}
+          goCards={navFederatedSearch.goCards}
+          fuliCards={navFederatedSearch.fuliCards}
+          goLoading={goSearchState.loading}
+          goDegradedMessage={goSearchState.degradedMessage}
+          onRetryGoSearch={() => setGoSearchRetryTick((n) => n + 1)}
+          favoritedKeys={favoritedKeys}
+          onToggleFavorite={(card) => void handleToggleFavoriteCard(card)}
         />
       );
     }
@@ -2161,24 +2989,163 @@ export const App: React.FC = () => {
     const isDealsClues = activeTab === 'deals' && subTabs.deals === 'clues';
     const isDealsCluesSynced =
       isDealsClues && dealsClues.data?.querySignature === dealsCluesQuerySig;
+    const isDealsRaw = activeTab === 'deals' && subTabs.deals === 'raw';
+    const isDealsRawSynced =
+      isDealsRaw &&
+      Boolean(
+        rawPool.data &&
+          rawPool.data.querySignature === rawPoolQuerySig &&
+          rawPool.data.pagination.page === rawPoolPage &&
+          rawPool.data.pagination.page_size === rawPoolPageSize
+      );
+    const isNavGo = activeTab === 'nav' && subTabs.nav === 'go';
+    const isNavGoSynced = isNavGo && goBoard.data?.querySignature === goBoardQuerySig;
+
+    const showRawDeepDigBanner =
+      isDealsCluesSynced &&
+      Boolean(debouncedDealQuery) &&
+      (dealsClues.data?.rawPoolHits ?? 0) > 0 &&
+      ((dealsClues.data?.matchedTotal ?? 0) <= 15 ||
+        (dealsClues.data?.rawPoolHits ?? 0) > (dealsClues.data?.matchedTotal ?? 0));
+
     return (
-      <InfiniteCardList
-        lang={lang}
-        cards={filteredCards}
-        resetKey={`${lang}:${activeTab}:${subTabs[activeTab]}:${dealCategory}:${dealSort}:${aiBenefitKind}:${aiBoard}:${cloudKind}:${cloudStatus}:${navTag}:${blogCategory}:${blogTag}:${blogSort}:${quickFilter}`}
-        serverHasMore={isDealsCluesSynced ? Boolean(dealsClues.data?.hasMore) : false}
-        loadingMore={isDealsClues ? dealsLoadingMore || dealsClues.loading : false}
-        serverTotalCount={isDealsCluesSynced ? dealsClues.data?.matchedTotal : undefined}
-        onLoadMore={isDealsCluesSynced ? () => void handleLoadMoreDeals() : undefined}
-        favoritedKeys={favoritedKeys}
-        onToggleFavorite={(card) => void handleToggleFavoriteCard(card)}
-        todayClaimedKeys={todayClaimedKeys}
-        claimBadgesMap={claimBadgesMap}
-        navIconByHost={navIconByHost}
-        onAutoStampCard={(card) => void handleAutoStampCard(card)}
-        onToggleTodayStamp={(card) => void handleToggleTodayStamp(card)}
-        onTogglePermanentBadge={(card) => void handleTogglePermanentBadge(card)}
-      />
+      <>
+        {showRawDeepDigBanner && (
+          <div
+            className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-[11.5px]"
+            style={{
+              background: 'var(--soft)',
+              borderColor: 'var(--accent)',
+              color: 'var(--accent)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => handleJumpToRawPool(quickFilter.trim())}
+              className="min-w-0 flex-1 text-left font-semibold cursor-pointer hover:underline"
+            >
+              {t(lang, 'rawPoolHintPrefix')} {dealsClues.data?.rawPoolHits} {t(lang, 'rawPoolHintSuffix')}
+            </button>
+            <a
+              href={`https://lalyvip.com/deal/?tab=raw&q=${encodeURIComponent(quickFilter.trim())}`}
+              onClick={(e) => {
+                e.preventDefault();
+                openExternalUrl(
+                  `https://lalyvip.com/deal/?tab=raw&q=${encodeURIComponent(quickFilter.trim())}`
+                );
+              }}
+              className="shrink-0 rounded border px-1.5 py-0.5 text-[10.5px] font-medium hover:opacity-80"
+              style={{
+                background: 'var(--paper)',
+                borderColor: 'var(--line)',
+                color: 'var(--ink)',
+              }}
+            >
+              {t(lang, 'rawPoolOpenWeb')}
+            </a>
+          </div>
+        )}
+        {isDealsRaw && (
+          <div
+            className="mx-3 mt-2 flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-[11px]"
+            style={{
+              background: 'var(--soft)',
+              borderColor: 'var(--line)',
+            }}
+          >
+            <div className="flex shrink-0 items-center gap-1">
+              <span className="mr-0.5 text-[10.5px]" style={{ color: 'var(--muted)' }}>
+                {t(lang, 'rawPoolLangLabel')}
+              </span>
+              {(
+                [
+                  ['zh', t(lang, 'rawPoolLangZh')],
+                  ['en', t(lang, 'rawPoolLangEn')],
+                  ['orig', t(lang, 'rawPoolLangOrig')],
+                ] as const
+              ).map(([mode, label]) => {
+                const active = rawPoolDisplayLang === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    data-testid={`raw-lang-${mode}`}
+                    onClick={() => setRawPoolLangOverride(mode)}
+                    className="rounded border px-1.5 py-0.5 text-[10.5px] font-medium cursor-pointer transition-colors"
+                    style={
+                      active
+                        ? {
+                            background: 'var(--accent)',
+                            borderColor: 'var(--accent)',
+                            color: '#fff',
+                          }
+                        : {
+                            background: 'var(--paper)',
+                            borderColor: 'var(--line)',
+                            color: 'var(--ink)',
+                          }
+                    }
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            {((rawPool.data?.meta.translated_zh_total ?? 0) > 0 ||
+              (rawPool.data?.meta.translated_en_total ?? 0) > 0) && (
+              <span
+                className="truncate text-[10.5px] tabular-nums"
+                style={{ color: 'var(--muted)' }}
+              >
+                {lang === 'zh'
+                  ? `${t(lang, 'rawPoolTranslatedStat')} ${(rawPool.data?.meta.translated_zh_total ?? 0).toLocaleString()} 中 · ${(rawPool.data?.meta.translated_en_total ?? 0).toLocaleString()} EN`
+                  : `${(rawPool.data?.meta.translated_zh_total ?? 0).toLocaleString()} ZH · ${(rawPool.data?.meta.translated_en_total ?? 0).toLocaleString()} EN`}
+              </span>
+            )}
+          </div>
+        )}
+        <InfiniteCardList
+          lang={lang}
+          cards={filteredCards}
+          resetKey={`${lang}:${activeTab}:${subTabs[activeTab]}:${dealCategory}:${dealQuickMode}:${dealSort}:${dealsCluesPage}:${dealsCluesPageSize}:${rawPoolQuerySig}:${rawPoolPage}:${rawPoolPageSize}:${rawPoolDisplayLang}:${aiBenefitKind}:${aiBoard}:${cloudKind}:${cloudStatus}:${navTag}:${goBoardQuerySig}:${blogCategory}:${blogTag}:${blogSort}:${quickFilter}`}
+          disableClientPaging={isDealsClues || isDealsRaw}
+          serverHasMore={isNavGoSynced ? Boolean(goBoard.data?.hasMore) : false}
+          loadingMore={isNavGo ? goLoadingMore || goBoard.loading : false}
+          serverTotalCount={isNavGoSynced ? goBoard.data?.total : undefined}
+          onLoadMore={isNavGoSynced ? () => void handleLoadMoreGoBoard() : undefined}
+          footer={
+            isDealsCluesSynced && dealsClues.data ? (
+              <PaginationBar
+                lang={lang}
+                pagination={dealsClues.data.pagination}
+                loading={dealsClues.loading}
+                itemCount={filteredCards.length}
+                onPageChange={handleDealsCluesPageChange}
+                onPageSizeChange={handleDealsCluesPageSizeChange}
+              />
+            ) : isDealsRawSynced && rawPool.data ? (
+              <PaginationBar
+                lang={lang}
+                pagination={rawPool.data.pagination}
+                loading={rawPool.loading}
+                itemCount={filteredCards.length}
+                onPageChange={handleRawPoolPageChange}
+                onNextCursor={handleRawPoolNextCursor}
+                onPrevCursor={handleRawPoolPrevCursor}
+                onPageSizeChange={handleRawPoolPageSizeChange}
+              />
+            ) : undefined
+          }
+          favoritedKeys={favoritedKeys}
+          onToggleFavorite={(card) => void handleToggleFavoriteCard(card)}
+          todayClaimedKeys={todayClaimedKeys}
+          claimBadgesMap={claimBadgesMap}
+          navIconByHost={navIconByHost}
+          onAutoStampCard={(card) => void handleAutoStampCard(card)}
+          onToggleTodayStamp={(card) => void handleToggleTodayStamp(card)}
+          onTogglePermanentBadge={(card) => void handleTogglePermanentBadge(card)}
+        />
+      </>
     );
   };
 
@@ -2297,7 +3264,7 @@ export const App: React.FC = () => {
         >
           <span className="truncate text-[12px] font-semibold" style={{ color: 'var(--accent)' }}>
             {searchState.mode === 'pool'
-              ? `${t(lang, 'poolBannerPrefix')}「${searchState.sourceLabel}」${t(lang, 'poolBannerMid')} "${searchState.query}"：${searchState.cards.length} ${t(lang, 'poolBannerUnit')}`
+              ? `${t(lang, 'poolBannerPrefix')}「${searchState.sourceLabel}」${t(lang, 'poolBannerMid')} "${searchState.query}"：${searchState.cards.length} ${t(lang, 'poolBannerUnit')}${searchState.notice ? ` · ${searchState.notice}` : ''}`
               : searchState.mode === 'penetrate'
                 ? `${t(lang, 'penetrateBannerPrefix')} "${searchState.query}"：${
                     searchState.loading
@@ -2338,6 +3305,7 @@ export const App: React.FC = () => {
           onSelectPrimary={filterConfig.onSelectPrimary}
           primaryAllLabel={filterConfig.primaryAllLabel}
           primaryAllCount={filterConfig.primaryAllCount}
+          hidePrimaryAll={filterConfig.hidePrimaryAll}
           secondaryChips={filterConfig.secondaryChips}
           activeSecondary={filterConfig.activeSecondary}
           onSelectSecondary={filterConfig.onSelectSecondary}
@@ -2390,13 +3358,20 @@ export const App: React.FC = () => {
                       }).length;
                       return aaHit + extHits;
                     })()
-                  : activeTab === 'deals' &&
-                      subTabs.deals === 'clues' &&
-                      dealsClues.data &&
-                      dealsClues.data.querySignature === dealsCluesQuerySig &&
-                      normalizeSearch(quickFilter) === debouncedDealQuery
-                    ? dealsClues.data.matchedTotal
-                    : filteredCards.length
+                  : isNavFederatedSearchActive
+                    ? navFederatedSearch.totalCount
+                    : activeTab === 'deals' &&
+                        subTabs.deals === 'clues' &&
+                        dealsClues.data &&
+                        dealsClues.data.querySignature === dealsCluesQuerySig &&
+                        normalizeSearch(quickFilter) === debouncedDealQuery
+                      ? dealsClues.data.matchedTotal
+                      : activeTab === 'deals' &&
+                          subTabs.deals === 'raw' &&
+                          rawPool.data &&
+                          rawPool.data.querySignature === rawPoolQuerySig
+                        ? rawPool.data.total
+                        : filteredCards.length
           }
           totalCount={
             activeTab === 'trending'
@@ -2408,9 +3383,16 @@ export const App: React.FC = () => {
                 : activeTab === 'rankings'
                   ? (rankingsData.data?.externalBoards.length ?? 0) +
                     (rankingsData.data?.modelsCard ? 1 : 0)
-                  : activeTab === 'deals' && subTabs.deals === 'clues'
-                    ? (dealsClues.data?.totalCount ?? 0)
-                    : currentPoolCards.length
+                  : isNavFederatedSearchActive
+                    ? (goMeta.data?.activeTotal ?? 0) + (navData.data?.totalSites ?? 0) ||
+                      navFederatedSearch.totalCount
+                    : activeTab === 'nav' && subTabs.nav === 'go'
+                      ? (goBoard.data?.total ?? activeGoBoardMeta?.count ?? 0)
+                      : activeTab === 'deals' && subTabs.deals === 'clues'
+                        ? (dealsClues.data?.totalCount ?? 0)
+                        : activeTab === 'deals' && subTabs.deals === 'raw'
+                          ? (rawPool.data?.meta.total ?? rawPool.data?.total ?? 0)
+                          : currentPoolCards.length
           }
         />
       ) : null}
@@ -2457,6 +3439,10 @@ export const App: React.FC = () => {
             onRefreshAccessToken={resolveFreshJwt}
             onRetry={() => void runDeepSearch(searchState.query)}
             onUpdateRowMarks={handleUpdateDeepMarks}
+            publicRawCards={searchState.publicRawCards}
+            publicRawTotal={searchState.publicRawTotal}
+            publicRawError={searchState.publicRawError}
+            onOpenRawPoolTab={handleJumpToRawPool}
           />
         ) : searchState?.mode === 'github' ? (
           <GithubSearchView

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ExternalLink,
   Clock,
@@ -11,7 +11,13 @@ import {
   Circle,
 } from 'lucide-react';
 import { deriveClaimKey } from '../lib/claims';
-import { formatCountdown, formatRelativeTime, openExternalUrl } from '../lib/format';
+import {
+  formatCountdown,
+  formatLocalDateTime,
+  formatRelativeTime,
+  formatVendorInitial,
+  openExternalUrl,
+} from '../lib/format';
 import { t } from '../lib/i18n';
 import type { BadgeTone, ClaimBadgeItem, Lang, RadarCard } from '../types/radar';
 import { VendorMedal } from './VendorMedal';
@@ -46,6 +52,36 @@ function badgeClass(tone?: BadgeTone): string {
   }
 }
 
+const CardSiteIcon: React.FC<{ title: string; iconUrl: string }> = ({ title, iconUrl }) => {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [iconUrl]);
+
+  if (failed) {
+    return (
+      <span
+        className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[10px] font-bold"
+        style={{ background: 'var(--soft)', color: 'var(--accent)' }}
+      >
+        {formatVendorInitial(title)}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      src={iconUrl}
+      alt=""
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className="mt-0.5 h-5 w-5 shrink-0 rounded border object-cover"
+      style={{ borderColor: 'var(--line)', background: 'var(--bg)' }}
+    />
+  );
+};
+
 export const RadarCardItem: React.FC<RadarCardItemProps> = ({
   lang,
   card,
@@ -63,6 +99,9 @@ export const RadarCardItem: React.FC<RadarCardItemProps> = ({
 
   const countdown = formatCountdown(card.expiresAt, lang);
   const relTime = formatRelativeTime(card.createdAt, lang);
+  const localTime = formatLocalDateTime(card.createdAt);
+  const fullTimeTitle = formatLocalDateTime(card.createdAt, { withYear: true });
+  const isRawCard = card.id.startsWith('raw:');
   const hasUrl = Boolean(card.url);
 
   const claimKey = deriveClaimKey(card);
@@ -428,23 +467,26 @@ export const RadarCardItem: React.FC<RadarCardItemProps> = ({
       style={{ background: 'var(--paper)', borderColor: 'var(--line)' }}
     >
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          {hasUrl ? (
-            <a
-              href={card.url}
-              onClick={handleOpen}
-              className="group inline-flex items-start gap-1 text-[13px] font-semibold leading-snug hover:underline"
-              style={{ color: 'var(--ink)' }}
-            >
-              <span className="break-words">{card.title}</span>
-              <ExternalLink
-                className="mt-0.5 h-3 w-3 shrink-0 opacity-60 group-hover:opacity-100"
-                style={{ color: 'var(--accent)' }}
-              />
-            </a>
-          ) : (
-            <h3 className="text-[13px] font-semibold leading-snug break-words">{card.title}</h3>
-          )}
+        <div className="flex min-w-0 flex-1 items-start gap-2">
+          {card.iconUrl && <CardSiteIcon title={card.title} iconUrl={card.iconUrl} />}
+          <div className="min-w-0 flex-1">
+            {hasUrl ? (
+              <a
+                href={card.url}
+                onClick={handleOpen}
+                className="group inline-flex items-start gap-1 text-[13px] font-semibold leading-snug hover:underline"
+                style={{ color: 'var(--ink)' }}
+              >
+                <span className="break-words">{card.title}</span>
+                <ExternalLink
+                  className="mt-0.5 h-3 w-3 shrink-0 opacity-60 group-hover:opacity-100"
+                  style={{ color: 'var(--accent)' }}
+                />
+              </a>
+            ) : (
+              <h3 className="text-[13px] font-semibold leading-snug break-words">{card.title}</h3>
+            )}
+          </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
@@ -497,6 +539,18 @@ export const RadarCardItem: React.FC<RadarCardItemProps> = ({
       </div>
 
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
+        {(relTime || localTime) && (
+          <span
+            className="laly-badge laly-badge-muted tabular-nums"
+            title={fullTimeTitle || undefined}
+          >
+            {isRawCard
+              ? relTime && localTime && relTime !== localTime
+                ? `${relTime} · ${localTime}`
+                : localTime || relTime
+              : relTime || localTime}
+          </span>
+        )}
         {card.vendor && (
           <span
             className="laly-badge font-semibold"
