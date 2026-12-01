@@ -112,8 +112,14 @@ export type MainTabId =
   | 'cloud-global'
   | 'nav'
   | 'blog'
+  | 'bookmarks'
+  | 'tab-stash'
+  | 'tab-freezer'
   | 'notes'
-  | 'saved';
+  | 'saved'
+  | 'wooden-fish'
+  | 'weapon-forge'
+  | 'gold-mines';
 
 export type SearchEngineId =
   | 'pool'

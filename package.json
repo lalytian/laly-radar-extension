@@ -1,7 +1,7 @@
 {
   "name": "laly-radar-extension",
   "private": true,
-  "version": "1.0.6",
+  "version": "1.0.8",
   "type": "module",
   "description": "Laly快讯雷达站 Chrome MV3 Side Panel Extension",
   "scripts": {
@@ -13,7 +13,10 @@
     "icons": "node scripts/generate-icons.mjs"
   },
   "dependencies": {
+    "@floating-ui/react": "^0.27.20",
     "lucide-react": "^0.511.0",
+    "mitt": "^3.0.1",
+    "motion": "^14.14.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

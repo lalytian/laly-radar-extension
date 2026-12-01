@@ -18,6 +18,36 @@ export function normalizeSiteKey(urlOrHost: string, fallbackId?: string | number
   }
 }
 
+export function normalizeUrlForBookmarkMatch(rawUrl: string): string {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) return '';
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      return '';
+    }
+    const cleanPath = u.pathname.length > 1 ? u.pathname.replace(/\/+$/, '') || '/' : u.pathname || '/';
+    return `${u.protocol.toLowerCase()}//${u.host.toLowerCase()}${cleanPath}${u.search}`;
+  } catch {
+    return '';
+  }
+}
+
+export function normalizeBookmarkFavoriteKey(rawUrl: string): string {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) return '';
+  try {
+    const u = trimmed.includes('://') ? new URL(trimmed) : new URL(`https://${trimmed}`);
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    if (!host) return normalizeSiteKey(trimmed);
+    const cleanPath = u.pathname === '/' ? '' : u.pathname.replace(/\/+$/, '');
+    const key = `site:${host}${cleanPath}${u.search}`;
+    return key.slice(0, 160);
+  } catch {
+    return normalizeSiteKey(trimmed);
+  }
+}
+
 export function normalizeRepoKey(fullName: string): string {
   return `repo:${String(fullName ?? '').trim().toLowerCase()}`;
 }

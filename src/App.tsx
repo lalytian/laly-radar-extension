@@ -9,6 +9,14 @@ import {
   type DealsResult,
 } from './adapters/deals';
 import {
+  AI_HOTSPOTS_CACHE_TTL_MS,
+  buildAiHotspotsQuerySignature,
+  clearAiHotspotsMemCache,
+  fetchAiHotspots,
+  type AiHotspotsHours,
+  type AiHotspotsResult,
+} from './adapters/aiHotspots';
+import {
   buildRawPoolQuerySignature,
   clampRawPoolQuery,
   clearRawPoolMemCache,
@@ -95,8 +103,10 @@ import {
   loadNavSiteFavIds,
   mergeNavSiteIdsIntoFavorites,
   NAV_FAV_IDS_STORAGE_KEY,
+  normalizeBookmarkFavoriteKey,
   normalizeRepoKey,
   normalizeSiteKey,
+  normalizeUrlForBookmarkMatch,
   saveNavSiteFavIds,
   syncFavoritesWithAccount,
   toggleFavoriteItem,
@@ -115,6 +125,7 @@ import {
   type ClaimBadgeTarget,
 } from './lib/claims';
 import { normalizeSearch, openExternalUrl } from './lib/format';
+import { extractHostname } from './lib/vendorIcons';
 import {
   checkExtensionUpdate,
   CWS_PENDING_UPDATE_KEY,
@@ -123,7 +134,6 @@ import {
   getInstalledVersion,
   type UpdateCheckResult,
 } from './lib/updateCheck';
-import { extractHostname } from './lib/vendorIcons';
 import {
   BLOG_SORT_LABELS,
   DEAL_SORT_LABELS,
@@ -161,6 +171,7 @@ import type { PageSizeOption } from './lib/pagination';
 import { NavTreeView } from './components/NavTreeView';
 import { NavFederatedSearchView } from './components/NavFederatedSearchView';
 import { GithubTrendingView, type RepoTogglePayload } from './components/GithubTrendingView';
+import { AiHotspotsView } from './components/AiHotspotsView';
 import { SavedFavoritesView } from './components/SavedFavoritesView';
 import { NotesView } from './components/NotesView';
 import { ClaimCalendarView } from './components/ClaimCalendarView';
@@ -169,6 +180,44 @@ import { RankingsView } from './components/RankingsView';
 import { GithubSearchView } from './components/GithubSearchView';
 import { DeepSearchView } from './components/DeepSearchView';
 import { ErrorCard } from './components/ErrorCard';
+import { loadPetPrefs, savePetPrefs } from './features/pet-mover/types';
+import { BookmarksView } from './features/browser-bookmarks/BookmarksView';
+import { TabStashView } from './features/tab-stash';
+import { TabFreezerView } from './features/tab-freezer';
+import {
+  DEFAULT_ENABLED_TABS,
+  getTabDefaultSubTabs,
+  isLocalWorkspaceTab,
+  moveTabOrder,
+  resetDefaultTabs,
+  resolveActiveTab,
+  selectAllTabs,
+  toggleTabEnabled,
+} from './lib/tabRegistry';
+
+const PetMoverOverlay = React.lazy(() =>
+  import('./features/pet-mover/PetMoverOverlay').then((m) => ({
+    default: m.PetMoverOverlay,
+  }))
+);
+
+const WoodenFishGame = React.lazy(() =>
+  import('./features/mini-games/WoodenFishGame').then((m) => ({
+    default: m.WoodenFishGame,
+  }))
+);
+
+const ForgeGame = React.lazy(() =>
+  import('./features/mini-games/ForgeGame').then((m) => ({
+    default: m.ForgeGame,
+  }))
+);
+
+const GoldMinesGame = React.lazy(() =>
+  import('./features/mini-games/GoldMinesGame').then((m) => ({
+    default: m.GoldMinesGame,
+  }))
+);
 
 interface AsyncSlot<T> {
   data: T | null;
@@ -187,20 +236,12 @@ function isSlotStale(slot: AsyncSlot<{ fetchedAt: number }>, ttlMs: number): boo
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<MainTabId>('deals');
-  const [subTabs, setSubTabs] = useState<Record<MainTabId, string>>({
-    deals: 'clues',
-    reset: 'all',
-    trending: 'hot',
-    rankings: 'all',
-    'ai-cn': 'benefits',
-    'ai-global': 'benefits',
-    'cloud-cn': 'all',
-    'cloud-global': 'all',
-    nav: 'tree',
-    blog: 'all',
-    notes: 'default',
-    saved: 'all',
-  });
+  const [enabledTabs, setEnabledTabs] = useState<MainTabId[]>([...DEFAULT_ENABLED_TABS]);
+  const activeTabRef = useRef<MainTabId>(activeTab);
+  const enabledTabsRef = useRef<MainTabId[]>(enabledTabs);
+  activeTabRef.current = activeTab;
+  enabledTabsRef.current = enabledTabs;
+  const [subTabs, setSubTabs] = useState<Record<MainTabId, string>>(() => getTabDefaultSubTabs());
 
   // Language & Sort preferences
   const [langPref, setLangPref] = useState<LangPref>('auto');
@@ -209,6 +250,7 @@ export const App: React.FC = () => {
   const [blogSort, setBlogSort] = useState<BlogSortMode>('newest');
   const [trendingSort, setTrendingSort] = useState<TrendingSortMode>('delta24h');
   const [prefsLoaded, setPrefsLoaded] = useState(false);
+  const [uiPrefsLoaded, setUiPrefsLoaded] = useState(false);
   const [clockTick, setClockTick] = useState(0);
 
   // Per-tab filter states
@@ -225,6 +267,9 @@ export const App: React.FC = () => {
   const [rawPoolCursorStack, setRawPoolCursorStack] = useState<Record<number, string>>({});
   const [rawPoolLangOverride, setRawPoolLangOverride] = useState<RawPoolDisplayLang | null>(null);
   const rawPoolDisplayLang: RawPoolDisplayLang = rawPoolLangOverride ?? lang;
+  const [aiHotspotsHours, setAiHotspotsHours] = useState<AiHotspotsHours>(48);
+  const [aiHotspotsEntity, setAiHotspotsEntity] = useState<string>('all');
+  const [aiHotspotsIncludeDead, setAiHotspotsIncludeDead] = useState<boolean>(false);
   const [aiBenefitKind, setAiBenefitKind] = useState<BenefitKindFilter>('all');
   const [aiBoard, setAiBoard] = useState('all');
   const [cloudKind, setCloudKind] = useState('all');
@@ -267,11 +312,13 @@ export const App: React.FC = () => {
   const [claimsSyncing, setClaimsSyncing] = useState(false);
   const [claimsCloudUnavailable, setClaimsCloudUnavailable] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [petActive, setPetActive] = useState(false);
 
   // Per-source data slots
   const [dealsClues, setDealsClues] = useState<AsyncSlot<DealsResult>>(emptySlot);
   const [debouncedDealQuery, setDebouncedDealQuery] = useState('');
   const [dealsMustGrab, setDealsMustGrab] = useState<AsyncSlot<DealsResult>>(emptySlot);
+  const [aiHotspots, setAiHotspots] = useState<AsyncSlot<AiHotspotsResult>>(emptySlot);
   const [rawPool, setRawPool] = useState<AsyncSlot<RawPoolResult>>(emptySlot);
   const [debouncedRawQuery, setDebouncedRawQuery] = useState('');
   const [aiCn, setAiCn] = useState<AsyncSlot<AiGuideResult>>(emptySlot);
@@ -304,14 +351,66 @@ export const App: React.FC = () => {
   const authSessionRef = useRef<AuthSession | null>(null);
   const slotSeqRef = useRef(new Map<unknown, number>());
   const dealsCluesInFlightSigRef = useRef<string | null>(null);
+  const aiHotspotsInFlightSigRef = useRef<string | null>(null);
   const rawPoolInFlightSigRef = useRef<string | null>(null);
   const rawPoolAbortRef = useRef<AbortController | null>(null);
   const goBoardInFlightSigRef = useRef<string | null>(null);
   const lastWakeupCheckRef = useRef<number>(0);
+  const petTouchedRef = useRef(false);
+  const prefsLoadedRef = useRef(false);
+  const uiPrefsLoadedRef = useRef(false);
+  const uiTouchedRef = useRef({
+    activeTab: false,
+    enabledTabs: false,
+    subTabs: new Set<MainTabId>(),
+    searchEngine: false,
+    searchCollapsed: false,
+    tabsCollapsed: false,
+    filtersCollapsed: false,
+    langPref: false,
+    dealSort: false,
+    blogSort: false,
+    trendingSort: false,
+    radarToken: false,
+    operatorName: false,
+    authSession: false,
+    favorites: false,
+    navSiteFavIds: false,
+    claims: false,
+    dismissedUpdateVersion: false,
+    updateInfo: false,
+  });
 
   useEffect(() => {
     authSessionRef.current = authSession;
   }, [authSession]);
+
+  useEffect(() => {
+    let alive = true;
+    void loadPetPrefs().then((p) => {
+      if (alive && !petTouchedRef.current) {
+        setPetActive(p.enabled);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const handleTogglePet = useCallback(() => {
+    petTouchedRef.current = true;
+    setPetActive((prev) => {
+      const next = !prev;
+      void savePetPrefs({ enabled: next });
+      return next;
+    });
+  }, []);
+
+  const handleDisablePet = useCallback(() => {
+    petTouchedRef.current = true;
+    setPetActive(false);
+    void savePetPrefs({ enabled: false });
+  }, []);
 
   const runCloudFavoriteSync = useCallback(async (explicitToken?: string) => {
     setFavoritesSyncing(true);
@@ -341,51 +440,96 @@ export const App: React.FC = () => {
 
   // Restore UI prefs, local favorites/claims, nav site favorites bridge & clear badge on open
   useEffect(() => {
+    let alive = true;
+    const uiPrefsPromise = loadUiPrefs().then((prefs) => {
+      if (!alive) return prefs;
+      const touched = uiTouchedRef.current;
+      const prevActiveTab = activeTabRef.current;
+      const nextEnabledTabs = touched.enabledTabs ? enabledTabsRef.current : prefs.enabledTabs;
+      const candidateActiveTab = touched.activeTab ? prevActiveTab : prefs.activeTab;
+      const nextActiveTab = resolveActiveTab(candidateActiveTab, nextEnabledTabs);
+      enabledTabsRef.current = nextEnabledTabs;
+      activeTabRef.current = nextActiveTab;
+      if (!touched.enabledTabs) {
+        setEnabledTabs(nextEnabledTabs);
+      }
+      if (nextActiveTab !== prevActiveTab) {
+        setActiveTab(nextActiveTab);
+      }
+      setSubTabs((prev) => {
+        if (touched.subTabs.size === 0) {
+          return { ...prev, ...prefs.activeSubTabs };
+        }
+        const merged = { ...prev, ...prefs.activeSubTabs };
+        for (const tabId of touched.subTabs) {
+          merged[tabId] = prev[tabId];
+        }
+        return merged;
+      });
+      if (!touched.searchEngine) setSearchEngine(prefs.searchEngine);
+      if (!touched.searchCollapsed) setSearchCollapsed(prefs.searchCollapsed);
+      if (!touched.tabsCollapsed) setTabsCollapsed(prefs.tabsCollapsed);
+      if (!touched.filtersCollapsed) setFiltersCollapsed(prefs.filtersCollapsed);
+      if (!touched.langPref) setLangPref(prefs.langPref);
+      if (!touched.dealSort) setDealSort(prefs.dealSort);
+      if (!touched.blogSort) setBlogSort(prefs.blogSort);
+      if (!touched.trendingSort) setTrendingSort(prefs.trendingSort);
+      uiPrefsLoadedRef.current = true;
+      setUiPrefsLoaded(true);
+      return prefs;
+    }).catch(() => {
+      if (alive) {
+        uiPrefsLoadedRef.current = true;
+        setUiPrefsLoaded(true);
+      }
+      return null;
+    });
     clearBadge();
     void purgeLegacyCaches();
     void Promise.all([getDismissedUpdateVersion(), checkExtensionUpdate({ forceRefresh: false })])
       .then(([dismissed, info]) => {
-        if (dismissed) setDismissedUpdateVersion(dismissed);
-        if (info) setUpdateInfo(info);
+        if (!alive) return;
+        if (dismissed && !uiTouchedRef.current.dismissedUpdateVersion) {
+          setDismissedUpdateVersion(dismissed);
+        }
+        if (info && !uiTouchedRef.current.updateInfo) {
+          setUpdateInfo(info);
+        }
       })
       .catch(() => {
         // Ignore silent update check errors
       });
     void Promise.all([
-      loadUiPrefs(),
+      uiPrefsPromise,
       loadRadarApiSettings(),
       loadAuthSession(),
       loadAllLocalFavorites(),
       loadNavSiteFavIds(),
       loadLocalClaimsState(),
-    ]).then(async ([prefs, radarCfg, savedSession, localAllFavs, savedNavIds, localClaims]) => {
-      setActiveTab(prefs.activeTab);
-      setSubTabs((prev) => ({ ...prev, ...prefs.activeSubTabs }));
-      setSearchEngine(prefs.searchEngine);
-      setSearchCollapsed(prefs.searchCollapsed);
-      setTabsCollapsed(prefs.tabsCollapsed);
-      setFiltersCollapsed(prefs.filtersCollapsed);
-      setLangPref(prefs.langPref);
-      setDealSort(prefs.dealSort);
-      setBlogSort(prefs.blogSort);
-      setTrendingSort(prefs.trendingSort);
-      setRadarToken(radarCfg.token);
-      setOperatorName(radarCfg.operator);
-      setAuthSession(savedSession);
-      setFavorites(getActiveFavorites(localAllFavs));
-      setNavSiteFavIds(savedNavIds);
-      setClaimLogs(getActiveClaimLogs(localClaims.logs));
-      setClaimBadges(getActiveClaimBadges(localClaims.badges));
+    ]).then(async ([, radarCfg, savedSession, localAllFavs, savedNavIds, localClaims]) => {
+      if (!alive) return;
+      const touched = uiTouchedRef.current;
+      if (!touched.radarToken) setRadarToken(radarCfg.token);
+      if (!touched.operatorName) setOperatorName(radarCfg.operator);
+      if (!touched.authSession) setAuthSession(savedSession);
+      if (!touched.favorites) setFavorites(getActiveFavorites(localAllFavs));
+      if (!touched.navSiteFavIds) setNavSiteFavIds(savedNavIds);
+      if (!touched.claims) {
+        setClaimLogs(getActiveClaimLogs(localClaims.logs));
+        setClaimBadges(getActiveClaimBadges(localClaims.badges));
+      }
+      prefsLoadedRef.current = true;
       setPrefsLoaded(true);
 
-      if (savedSession) {
-        void runCloudFavoriteSync(savedSession.access_token);
-        void runCloudClaimsSync(savedSession.access_token);
-      } else {
+      const effectiveSession = touched.authSession ? authSessionRef.current : savedSession;
+      if (effectiveSession) {
+        void runCloudFavoriteSync(effectiveSession.access_token);
+        void runCloudClaimsSync(effectiveSession.access_token);
+      } else if (!touched.authSession) {
         const synced = await syncSessionFromWeb();
-        if (synced) {
+        if (alive && synced && !touched.authSession) {
           setAuthSession(synced);
-          if (synced.user.display_name) {
+          if (synced.user.display_name && !touched.operatorName) {
             setOperatorName(synced.user.display_name);
             void saveRadarApiSettings({ operator: synced.user.display_name });
           }
@@ -394,6 +538,9 @@ export const App: React.FC = () => {
         }
       }
     });
+    return () => {
+      alive = false;
+    };
   }, [runCloudFavoriteSync, runCloudClaimsSync]);
 
   // Bidirectional web <-> extension auth state synchronization
@@ -420,6 +567,7 @@ export const App: React.FC = () => {
       areaName: string
     ) => {
       if (areaName !== 'local' || !(AUTH_SESSION_KEY in changes)) return;
+      uiTouchedRef.current.authSession = true;
       const nextVal = changes[AUTH_SESSION_KEY]?.newValue as AuthSession | undefined;
       setAuthSession(nextVal && nextVal.access_token ? nextVal : null);
     };
@@ -429,6 +577,7 @@ export const App: React.FC = () => {
       const payload = msg as { type?: string; authenticated?: boolean };
       if (payload.type !== 'LALY_AUTH_SYNC_REQUEST') return;
       if (payload.authenticated === false) {
+        uiTouchedRef.current.authSession = true;
         setAuthSession(null);
       } else if (payload.authenticated === true && !authSessionRef.current) {
         void trySyncFromWeb();
@@ -506,6 +655,16 @@ export const App: React.FC = () => {
     [debouncedRawQuery, rawPoolStage, rawPoolChannel, rawPoolHours]
   );
 
+  const aiHotspotsQuerySig = useMemo(
+    () =>
+      buildAiHotspotsQuerySignature({
+        hours: aiHotspotsHours,
+        includeDead: aiHotspotsIncludeDead,
+        limit: 30,
+      }),
+    [aiHotspotsHours, aiHotspotsIncludeDead]
+  );
+
   const activeGoBoardMeta = useMemo(() => {
     const boards = goMeta.data?.boards ?? [];
     if (boards.length === 0) return null;
@@ -529,7 +688,8 @@ export const App: React.FC = () => {
 
   // Debounce quickFilter for server-side filtering on deals:clues (280ms) and deals:raw (450ms)
   useEffect(() => {
-    const isClues = activeTab === 'deals' && subTabs.deals === 'clues';
+    const isClues =
+      enabledTabs.includes('deals') && activeTab === 'deals' && subTabs.deals === 'clues';
     if (!isClues) {
       if (debouncedDealQuery !== '') {
         setDebouncedDealQuery('');
@@ -551,7 +711,8 @@ export const App: React.FC = () => {
       }
     }
 
-    const isRaw = activeTab === 'deals' && subTabs.deals === 'raw';
+    const isRaw =
+      enabledTabs.includes('deals') && activeTab === 'deals' && subTabs.deals === 'raw';
     if (!isRaw) {
       if (debouncedRawQuery !== '') {
         setDebouncedRawQuery('');
@@ -579,10 +740,22 @@ export const App: React.FC = () => {
       setDebouncedRawQuery(cleanRaw);
     }, 450);
     return () => window.clearTimeout(rawTimer);
-  }, [activeTab, subTabs.deals, quickFilter, debouncedDealQuery, debouncedRawQuery]);
+  }, [enabledTabs, activeTab, subTabs.deals, quickFilter, debouncedDealQuery, debouncedRawQuery]);
 
   const ensureCurrentTabLoaded = useCallback(
     (tab: MainTabId, currentSubTab: string, forceRefresh = false, targetLang: Lang = lang) => {
+      if (!enabledTabs.includes(tab)) return;
+      if (isLocalWorkspaceTab(tab)) {
+        if (
+          tab === 'saved' &&
+          enabledTabs.includes('trending') &&
+          isSlotStale(trendingData, TRENDING_CACHE_TTL_MS) &&
+          !trendingData.loading
+        ) {
+          void loadSlot(setTrendingData, () => fetchGithubTrending({ forceRefresh: false }));
+        }
+        return;
+      }
       if (tab === 'deals') {
         if (currentSubTab === 'raw') {
           if (forceRefresh) {
@@ -633,6 +806,42 @@ export const App: React.FC = () => {
                 }
               }
             });
+          }
+          return;
+        }
+
+        if (currentSubTab === 'ai_hotspots') {
+          if (forceRefresh) {
+            clearAiHotspotsMemCache();
+          }
+          const alreadyFetchingSameHotspots =
+            aiHotspots.loading && aiHotspotsInFlightSigRef.current === aiHotspotsQuerySig;
+          const queryChanged = Boolean(
+            aiHotspots.data && aiHotspots.data.querySignature !== aiHotspotsQuerySig
+          );
+          if (
+            forceRefresh ||
+            (queryChanged && !alreadyFetchingSameHotspots) ||
+            (isSlotStale(aiHotspots, AI_HOTSPOTS_CACHE_TTL_MS) && !aiHotspots.loading)
+          ) {
+            const reqSig = aiHotspotsQuerySig;
+            aiHotspotsInFlightSigRef.current = reqSig;
+            void loadSlot(setAiHotspots, async () => {
+              try {
+                return await fetchAiHotspots({
+                  limit: 30,
+                  hours: aiHotspotsHours,
+                  includeDead: aiHotspotsIncludeDead,
+                  forceRefresh,
+                  lang: targetLang,
+                });
+              } finally {
+                if (aiHotspotsInFlightSigRef.current === reqSig) {
+                  aiHotspotsInFlightSigRef.current = null;
+                }
+              }
+            });
+            clearBadge();
           }
           return;
         }
@@ -789,15 +998,14 @@ export const App: React.FC = () => {
         }
         return;
       }
-      if (tab === 'saved') {
-        if (isSlotStale(trendingData, TRENDING_CACHE_TTL_MS) && !trendingData.loading) {
-          void loadSlot(setTrendingData, () => fetchGithubTrending({ forceRefresh: false }));
-        }
-      }
     },
     [
       aiCn,
       aiGlobal,
+      aiHotspots,
+      aiHotspotsHours,
+      aiHotspotsIncludeDead,
+      aiHotspotsQuerySig,
       blogData,
       cloudCn,
       cloudGlobal,
@@ -814,6 +1022,7 @@ export const App: React.FC = () => {
       effectiveGoCategory,
       effectiveGoGroup,
       effectiveGoSlug,
+      enabledTabs,
       goBoard,
       goBoardQuerySig,
       goMeta,
@@ -961,6 +1170,7 @@ export const App: React.FC = () => {
   // Lazily warm local Fuli navData when searching inside 全量导航
   useEffect(() => {
     if (
+      enabledTabs.includes('nav') &&
       activeTab === 'nav' &&
       subTabs.nav !== 'favs' &&
       quickFilter.trim().length >= 1 &&
@@ -969,12 +1179,16 @@ export const App: React.FC = () => {
     ) {
       void loadSlot(setNavData, () => fetchNavBootstrap({ forceRefresh: false, lang }));
     }
-  }, [activeTab, subTabs.nav, quickFilter, navData, lang, loadSlot]);
+  }, [enabledTabs, activeTab, subTabs.nav, quickFilter, navData, lang, loadSlot]);
 
   // 300ms debounced federated /go/api/search alongside instant local Fuli filtering
   useEffect(() => {
     const isNavFederated =
-      activeTab === 'nav' && subTabs.nav !== 'favs' && !calendarOpen && searchState === null;
+      enabledTabs.includes('nav') &&
+      activeTab === 'nav' &&
+      subTabs.nav !== 'favs' &&
+      !calendarOpen &&
+      searchState === null;
     const q = quickFilter.trim();
     if (!isNavFederated || q.length < 1) {
       setGoSearchState((prev) =>
@@ -1024,7 +1238,7 @@ export const App: React.FC = () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [activeTab, subTabs.nav, calendarOpen, searchState, quickFilter, lang, goSearchRetryTick]);
+  }, [enabledTabs, activeTab, subTabs.nav, calendarOpen, searchState, quickFilter, lang, goSearchRetryTick]);
 
   useEffect(() => {
     if (!prefsLoaded) return;
@@ -1033,11 +1247,12 @@ export const App: React.FC = () => {
 
   const refreshCtxRef = useRef({
     activeTab,
+    enabledTabs,
     subTabs,
     lang,
     ensureCurrentTabLoaded,
   });
-  refreshCtxRef.current = { activeTab, subTabs, lang, ensureCurrentTabLoaded };
+  refreshCtxRef.current = { activeTab, enabledTabs, subTabs, lang, ensureCurrentTabLoaded };
 
   // Live relative-time clock tick & periodic foreground staleness check every 60s
   // Stable interval bound only to [prefsLoaded] so frequent slot updates never reset the timer
@@ -1051,9 +1266,14 @@ export const App: React.FC = () => {
       jitterTimer = window.setTimeout(() => {
         jitterTimer = null;
         if (document.visibilityState === 'hidden') return;
-        const { activeTab: tab, subTabs: subs, lang: l, ensureCurrentTabLoaded: load } =
-          refreshCtxRef.current;
-        if (tab !== 'notes' && tab !== 'saved') {
+        const {
+          activeTab: tab,
+          enabledTabs: tabs,
+          subTabs: subs,
+          lang: l,
+          ensureCurrentTabLoaded: load,
+        } = refreshCtxRef.current;
+        if (tabs.includes(tab) && !isLocalWorkspaceTab(tab)) {
           load(tab, subs[tab], false, l);
         }
       }, Math.floor(Math.random() * 5000));
@@ -1073,9 +1293,14 @@ export const App: React.FC = () => {
       if (throttled && now - lastWakeupCheckRef.current < 15_000) return;
       lastWakeupCheckRef.current = now;
       setClockTick((n) => n + 1);
-      const { activeTab: tab, subTabs: subs, lang: l, ensureCurrentTabLoaded: load } =
-        refreshCtxRef.current;
-      if (tab !== 'notes' && tab !== 'saved') {
+      const {
+        activeTab: tab,
+        enabledTabs: tabs,
+        subTabs: subs,
+        lang: l,
+        ensureCurrentTabLoaded: load,
+      } = refreshCtxRef.current;
+      if (tabs.includes(tab) && !isLocalWorkspaceTab(tab)) {
         load(tab, subs[tab], false, l);
       }
     };
@@ -1100,12 +1325,27 @@ export const App: React.FC = () => {
       areaName: string
     ) => {
       if (areaName !== 'local') return;
-      const { activeTab: tab, subTabs: subs, lang: l, ensureCurrentTabLoaded: load } =
-        refreshCtxRef.current;
-      if (changes.laly_badge_latest_ids && tab === 'deals' && subs.deals !== 'raw') {
+      const {
+        activeTab: tab,
+        enabledTabs: tabs,
+        subTabs: subs,
+        lang: l,
+        ensureCurrentTabLoaded: load,
+      } = refreshCtxRef.current;
+      if (
+        changes.laly_badge_latest_ids &&
+        tabs.includes('deals') &&
+        tab === 'deals' &&
+        subs.deals !== 'raw'
+      ) {
         load('deals', subs.deals, true, l);
       }
-      if (changes.laly_deals_latest_head_id && tab === 'deals' && subs.deals === 'clues') {
+      if (
+        changes.laly_deals_latest_head_id &&
+        tabs.includes('deals') &&
+        tab === 'deals' &&
+        subs.deals === 'clues'
+      ) {
         load('deals', 'clues', true, l);
       }
       if (NAV_FAV_IDS_STORAGE_KEY in changes) {
@@ -1142,12 +1382,13 @@ export const App: React.FC = () => {
   // Re-normalize already-loaded tabs from cache when language switches (zero extra network requests when cached)
   const handleToggleLang = () => {
     const nextLang: Lang = lang === 'zh' ? 'en' : 'zh';
+    uiTouchedRef.current.langPref = true;
     setLangPref(nextLang);
     setRawPoolLangOverride(null);
     setAiBoard('all');
     void saveUiPrefs({ langPref: nextLang });
 
-    if (dealsClues.data) {
+    if (enabledTabs.includes('deals') && dealsClues.data) {
       const reqSig = dealsCluesQuerySig;
       dealsCluesInFlightSigRef.current = reqSig;
       void loadSlot(setDealsClues, async () => {
@@ -1170,12 +1411,31 @@ export const App: React.FC = () => {
         }
       });
     }
-    if (dealsMustGrab.data) {
+    if (enabledTabs.includes('deals') && dealsMustGrab.data) {
       void loadSlot(setDealsMustGrab, () =>
         fetchDeals('must_grab', { forceRefresh: false, lang: nextLang })
       );
     }
-    if (rawPool.data) {
+    if (enabledTabs.includes('deals') && aiHotspots.data) {
+      const reqSig = aiHotspotsQuerySig;
+      aiHotspotsInFlightSigRef.current = reqSig;
+      void loadSlot(setAiHotspots, async () => {
+        try {
+          return await fetchAiHotspots({
+            limit: 30,
+            hours: aiHotspotsHours,
+            includeDead: aiHotspotsIncludeDead,
+            forceRefresh: false,
+            lang: nextLang,
+          });
+        } finally {
+          if (aiHotspotsInFlightSigRef.current === reqSig) {
+            aiHotspotsInFlightSigRef.current = null;
+          }
+        }
+      });
+    }
+    if (enabledTabs.includes('deals') && rawPool.data) {
       const reqSig = `${rawPoolQuerySig}|p${rawPoolPage}:s${rawPoolPageSize}:c${rawPoolCursor}|${nextLang}`;
       rawPoolInFlightSigRef.current = reqSig;
       void loadSlot(setRawPool, async () => {
@@ -1200,28 +1460,28 @@ export const App: React.FC = () => {
         }
       });
     }
-    if (aiCn.data) {
+    if (enabledTabs.includes('ai-cn') && aiCn.data) {
       void loadSlot(setAiCn, () => fetchAiGuide('cn', { forceRefresh: false, lang: nextLang }));
     }
-    if (aiGlobal.data) {
+    if (enabledTabs.includes('ai-global') && aiGlobal.data) {
       void loadSlot(setAiGlobal, () =>
         fetchAiGuide('global', { forceRefresh: false, lang: nextLang })
       );
     }
-    if (cloudCn.data) {
+    if (enabledTabs.includes('cloud-cn') && cloudCn.data) {
       void loadSlot(setCloudCn, () =>
         fetchCloudProviders('cn', { forceRefresh: false, lang: nextLang })
       );
     }
-    if (cloudGlobal.data) {
+    if (enabledTabs.includes('cloud-global') && cloudGlobal.data) {
       void loadSlot(setCloudGlobal, () =>
         fetchCloudProviders('global', { forceRefresh: false, lang: nextLang })
       );
     }
-    if (navData.data) {
+    if (enabledTabs.includes('nav') && navData.data) {
       void loadSlot(setNavData, () => fetchNavBootstrap({ forceRefresh: false, lang: nextLang }));
     }
-    if (goBoard.data) {
+    if (enabledTabs.includes('nav') && goBoard.data) {
       const reqSig = goBoardQuerySig;
       goBoardInFlightSigRef.current = reqSig;
       void loadSlot(setGoBoard, async () => {
@@ -1241,10 +1501,10 @@ export const App: React.FC = () => {
         }
       });
     }
-    if (blogData.data) {
+    if (enabledTabs.includes('blog') && blogData.data) {
       void loadSlot(setBlogData, () => fetchBlogPosts({ forceRefresh: false, lang: nextLang }));
     }
-    if (resetData.data) {
+    if (enabledTabs.includes('reset') && resetData.data) {
       void loadSlot(setResetData, () => fetchResetRadar({ forceRefresh: false, lang: nextLang }));
     }
   };
@@ -1368,8 +1628,14 @@ export const App: React.FC = () => {
       }
       case 'rankings':
         return rankingsData.data ? rankingsToSearchCards(rankingsData.data, lang) : [];
+      case 'bookmarks':
+      case 'tab-stash':
+      case 'tab-freezer':
       case 'notes':
       case 'saved':
+      case 'wooden-fish':
+      case 'weapon-forge':
+      case 'gold-mines':
         return [];
     }
   }, [
@@ -1394,7 +1660,7 @@ export const App: React.FC = () => {
   ]);
 
   const activeMeta = useMemo(() => {
-    if (activeTab === 'notes' || activeTab === 'saved') {
+    if (isLocalWorkspaceTab(activeTab)) {
       return { fetchedAt: null, loading: false, error: null };
     }
     const sub = subTabs[activeTab];
@@ -1409,9 +1675,11 @@ export const App: React.FC = () => {
       activeTab === 'deals'
         ? sub === 'raw'
           ? rawPool
-          : sub === 'must_grab'
-            ? dealsMustGrab
-            : dealsClues
+          : sub === 'ai_hotspots'
+            ? aiHotspots
+            : sub === 'must_grab'
+              ? dealsMustGrab
+              : dealsClues
         : activeTab === 'reset'
           ? resetData
           : activeTab === 'rankings'
@@ -1439,6 +1707,7 @@ export const App: React.FC = () => {
     subTabs,
     dealsClues,
     dealsMustGrab,
+    aiHotspots,
     rawPool,
     resetData,
     rankingsData,
@@ -1453,13 +1722,14 @@ export const App: React.FC = () => {
     blogData,
   ]);
 
-  const handleSelectTab = (tab: MainTabId) => {
+  const resetTabFilterView = useCallback(() => {
     setCalendarOpen(false);
     setSearchState(null);
     setQuickFilter('');
     setDealCategory('all');
     setDealQuickMode('all');
     setDealsCluesPage(1);
+    setAiHotspotsEntity('all');
     setRawPoolChannel('');
     setRawPoolStage('');
     setRawPoolHours(0);
@@ -1477,17 +1747,101 @@ export const App: React.FC = () => {
     setBlogTag('all');
     setResetProduct('all');
     setResetStatus('all');
-    setActiveTab(tab);
-    void saveUiPrefs({ activeTab: tab });
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
+  }, []);
+
+  const handleSelectTab = (tab: MainTabId) => {
+    resetTabFilterView();
+    uiTouchedRef.current.activeTab = true;
+    activeTabRef.current = tab;
+    setActiveTab(tab);
+    void saveUiPrefs(
+      uiPrefsLoadedRef.current || uiTouchedRef.current.enabledTabs
+        ? { enabledTabs: enabledTabsRef.current, activeTab: tab }
+        : { activeTab: tab }
+    );
   };
 
+  const handleToggleEnabledTab = useCallback(
+    (tabId: MainTabId) => {
+      if (!uiPrefsLoadedRef.current) return;
+      const currentEnabled = enabledTabsRef.current;
+      const currentActive = activeTabRef.current;
+      const res = toggleTabEnabled(currentEnabled, tabId, currentActive);
+      if (!res.changed) return;
+      uiTouchedRef.current.enabledTabs = true;
+      enabledTabsRef.current = res.enabledTabs;
+      activeTabRef.current = res.activeTab;
+      setEnabledTabs(res.enabledTabs);
+      if (res.activeTab !== currentActive) {
+        uiTouchedRef.current.activeTab = true;
+        resetTabFilterView();
+        setActiveTab(res.activeTab);
+      }
+      void saveUiPrefs({
+        enabledTabs: res.enabledTabs,
+        activeTab: res.activeTab,
+      });
+    },
+    [resetTabFilterView]
+  );
+
+  const handleMoveEnabledTab = useCallback((tabId: MainTabId, direction: 'up' | 'down') => {
+    if (!uiPrefsLoadedRef.current) return;
+    const prev = enabledTabsRef.current;
+    const next = moveTabOrder(prev, tabId, direction);
+    if (next === prev) return;
+    uiTouchedRef.current.enabledTabs = true;
+    enabledTabsRef.current = next;
+    setEnabledTabs(next);
+    void saveUiPrefs({
+      enabledTabs: next,
+      activeTab: activeTabRef.current,
+    });
+  }, []);
+
+  const handleResetDefaultTabs = useCallback(() => {
+    if (!uiPrefsLoadedRef.current) return;
+    const currentActive = activeTabRef.current;
+    const nextTabs = resetDefaultTabs();
+    const nextActive = resolveActiveTab(currentActive, nextTabs);
+    uiTouchedRef.current.enabledTabs = true;
+    enabledTabsRef.current = nextTabs;
+    activeTabRef.current = nextActive;
+    setEnabledTabs(nextTabs);
+    if (nextActive !== currentActive) {
+      uiTouchedRef.current.activeTab = true;
+      resetTabFilterView();
+      setActiveTab(nextActive);
+    }
+    void saveUiPrefs({
+      enabledTabs: nextTabs,
+      activeTab: nextActive,
+    });
+  }, [resetTabFilterView]);
+
+  const handleSelectAllTabs = useCallback(() => {
+    if (!uiPrefsLoadedRef.current) return;
+    const nextTabs = selectAllTabs();
+    uiTouchedRef.current.enabledTabs = true;
+    enabledTabsRef.current = nextTabs;
+    setEnabledTabs(nextTabs);
+    void saveUiPrefs({
+      enabledTabs: nextTabs,
+      activeTab: activeTabRef.current,
+    });
+  }, []);
+
   const handleSelectSubTab = (sub: string) => {
+    const targetTab = activeTabRef.current;
+    uiTouchedRef.current.subTabs.add(targetTab);
     setSubTabs((prev) => {
-      const next = { ...prev, [activeTab]: sub };
-      void saveUiPrefs({ activeSubTabs: next });
+      const next = { ...prev, [targetTab]: sub };
+      void saveUiPrefs(
+        uiPrefsLoadedRef.current ? { activeSubTabs: next } : { activeSubTabs: { [targetTab]: sub } }
+      );
       return next;
     });
     setQuickFilter('');
@@ -1514,36 +1868,62 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleJumpToRawPool = useCallback((rawQuery: string) => {
-    const cleanQ = clampRawPoolQuery(rawQuery);
-    setCalendarOpen(false);
-    setSearchState(null);
-    setActiveTab('deals');
-    setSubTabs((prev) => {
-      const next = { ...prev, deals: 'raw' };
-      void saveUiPrefs({ activeTab: 'deals', activeSubTabs: next });
-      return next;
-    });
-    setRawPoolChannel('');
-    setRawPoolStage('');
-    setRawPoolHours(0);
-    setRawPoolPage(1);
-    setRawPoolCursor('');
-    setRawPoolCursorStack({});
-    setQuickFilter(cleanQ);
-    setDebouncedRawQuery(cleanQ);
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTop = 0;
-    }
-  }, []);
+  const handleJumpToRawPool = useCallback(
+    (rawQuery: string) => {
+      const cleanQ = clampRawPoolQuery(rawQuery);
+      const currentEnabled = enabledTabsRef.current;
+      const nextEnabledTabs: MainTabId[] = currentEnabled.includes('deals')
+        ? currentEnabled
+        : [...currentEnabled, 'deals'];
+      if (!currentEnabled.includes('deals')) {
+        uiTouchedRef.current.enabledTabs = true;
+        enabledTabsRef.current = nextEnabledTabs;
+        setEnabledTabs(nextEnabledTabs);
+      }
+      uiTouchedRef.current.activeTab = true;
+      uiTouchedRef.current.subTabs.add('deals');
+      activeTabRef.current = 'deals';
+      const nextSubTabs = { ...refreshCtxRef.current.subTabs, deals: 'raw' };
+      setCalendarOpen(false);
+      setSearchState(null);
+      setActiveTab('deals');
+      setSubTabs(nextSubTabs);
+      void saveUiPrefs(
+        uiPrefsLoadedRef.current || uiTouchedRef.current.enabledTabs
+          ? {
+              activeTab: 'deals',
+              enabledTabs: nextEnabledTabs,
+              activeSubTabs: { deals: 'raw' },
+            }
+          : {
+              activeTab: 'deals',
+              activeSubTabs: { deals: 'raw' },
+            }
+      );
+      setRawPoolChannel('');
+      setRawPoolStage('');
+      setRawPoolHours(0);
+      setRawPoolPage(1);
+      setRawPoolCursor('');
+      setRawPoolCursorStack({});
+      setQuickFilter(cleanQ);
+      setDebouncedRawQuery(cleanQ);
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
+    },
+    []
+  );
 
   const handleEngineChange = (eng: SearchEngineId) => {
+    uiTouchedRef.current.searchEngine = true;
     setSearchEngine(eng);
     void saveUiPrefs({ searchEngine: eng });
   };
 
   const handleDealSortChange = (nextSort: string) => {
     const mode = nextSort as DealSortMode;
+    uiTouchedRef.current.dealSort = true;
     setDealSort(mode);
     setDealsCluesPage(1);
     void saveUiPrefs({ dealSort: mode });
@@ -1551,12 +1931,14 @@ export const App: React.FC = () => {
 
   const handleBlogSortChange = (nextSort: string) => {
     const mode = nextSort as BlogSortMode;
+    uiTouchedRef.current.blogSort = true;
     setBlogSort(mode);
     void saveUiPrefs({ blogSort: mode });
   };
 
   const handleTrendingSortChange = (nextSort: string) => {
     const mode = nextSort as TrendingSortMode;
+    uiTouchedRef.current.trendingSort = true;
     setTrendingSort(mode);
     void saveUiPrefs({ trendingSort: mode });
   };
@@ -1587,6 +1969,7 @@ export const App: React.FC = () => {
   };
 
   const handleToggleSearchCollapsed = () => {
+    uiTouchedRef.current.searchCollapsed = true;
     setSearchCollapsed((prev) => {
       const next = !prev;
       void saveUiPrefs({ searchCollapsed: next });
@@ -1595,6 +1978,7 @@ export const App: React.FC = () => {
   };
 
   const handleToggleTabsCollapsed = () => {
+    uiTouchedRef.current.tabsCollapsed = true;
     setTabsCollapsed((prev) => {
       const next = !prev;
       void saveUiPrefs({ tabsCollapsed: next });
@@ -1603,6 +1987,7 @@ export const App: React.FC = () => {
   };
 
   const handleToggleFiltersCollapsed = () => {
+    uiTouchedRef.current.filtersCollapsed = true;
     setFiltersCollapsed((prev) => {
       const next = !prev;
       void saveUiPrefs({ filtersCollapsed: next });
@@ -1695,6 +2080,8 @@ export const App: React.FC = () => {
   const handleSaveRadarSettings = (token: string, operator: string) => {
     const cleanToken = token.trim();
     const cleanOp = operator.trim() || 'operator';
+    uiTouchedRef.current.radarToken = true;
+    uiTouchedRef.current.operatorName = true;
     setRadarToken(cleanToken);
     setOperatorName(cleanOp);
     void saveRadarApiSettings({ token: cleanToken, operator: cleanOp });
@@ -1743,8 +2130,10 @@ export const App: React.FC = () => {
         setUpdateStatusNote('error');
         return;
       }
+      uiTouchedRef.current.updateInfo = true;
       setUpdateInfo(info);
       if (info.hasUpdate) {
+        uiTouchedRef.current.dismissedUpdateVersion = true;
         await dismissUpdateVersion('');
         setDismissedUpdateVersion('');
         setUpdateStatusNote('found');
@@ -1773,6 +2162,7 @@ export const App: React.FC = () => {
 
   const handleDismissUpdate = () => {
     if (!updateInfo?.latestVersion) return;
+    uiTouchedRef.current.dismissedUpdateVersion = true;
     setDismissedUpdateVersion(updateInfo.latestVersion);
     void dismissUpdateVersion(updateInfo.latestVersion);
   };
@@ -1782,8 +2172,10 @@ export const App: React.FC = () => {
     setAuthError(null);
     try {
       const session = await loginWithProvider(provider);
+      uiTouchedRef.current.authSession = true;
       setAuthSession(session);
       if (session.user.display_name) {
+        uiTouchedRef.current.operatorName = true;
         setOperatorName(session.user.display_name);
         void saveRadarApiSettings({ operator: session.user.display_name });
       }
@@ -1855,6 +2247,7 @@ export const App: React.FC = () => {
       jwt,
       Boolean(authSessionRef.current)
     );
+    uiTouchedRef.current.favorites = true;
     setFavorites(res.items);
 
     if (typeof card.navSiteId === 'number') {
@@ -1862,6 +2255,7 @@ export const App: React.FC = () => {
       const nextIds = res.favorited
         ? Array.from(new Set([...navSiteFavIds, sid])).sort()
         : navSiteFavIds.filter((id) => id !== sid);
+      uiTouchedRef.current.navSiteFavIds = true;
       setNavSiteFavIds(nextIds);
       void saveNavSiteFavIds(nextIds);
     }
@@ -1887,7 +2281,56 @@ export const App: React.FC = () => {
       jwt,
       Boolean(authSessionRef.current)
     );
+    uiTouchedRef.current.favorites = true;
     setFavorites(res.items);
+  };
+
+  const favoritedUrlSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const fav of favorites) {
+      if (fav.url) {
+        const key = normalizeUrlForBookmarkMatch(fav.url);
+        if (key) set.add(key);
+      }
+    }
+    return set;
+  }, [favorites]);
+
+  const handleToggleUrlFavorite = async (item: {
+    title: string;
+    url: string;
+    sourceTab: 'bookmarks' | 'tab-stash' | 'tab-freezer';
+  }) => {
+    const key = normalizeBookmarkFavoriteKey(item.url);
+    if (!key) return;
+    const host = extractHostname(item.url) || 'chrome-bookmarks';
+    const jwt = authSessionRef.current ? (await resolveFreshJwt()) ?? undefined : undefined;
+    const res = await toggleFavoriteItem(
+      {
+        item_key: key,
+        item_type: 'site',
+        source_site: host,
+        title: item.title || host,
+        url: item.url,
+        meta: {
+          source_tab: item.sourceTab,
+        },
+      },
+      jwt,
+      Boolean(authSessionRef.current)
+    );
+    uiTouchedRef.current.favorites = true;
+    setFavorites(res.items);
+  };
+
+  const handleEnsureUrlFavorite = async (item: {
+    title: string;
+    url: string;
+    sourceTab: 'bookmarks' | 'tab-stash' | 'tab-freezer';
+  }) => {
+    const matchKey = normalizeUrlForBookmarkMatch(item.url);
+    if (!matchKey || favoritedUrlSet.has(matchKey)) return;
+    await handleToggleUrlFavorite(item);
   };
 
   const handleAutoStampCard = useCallback(
@@ -1899,6 +2342,7 @@ export const App: React.FC = () => {
         accessToken: jwt,
         authenticated: Boolean(authSessionRef.current),
       });
+      uiTouchedRef.current.claims = true;
       setClaimLogs(res.logs);
       setClaimBadges(res.badges);
     },
@@ -1916,6 +2360,7 @@ export const App: React.FC = () => {
           accessToken: jwt,
           authenticated: Boolean(authSessionRef.current),
         });
+        uiTouchedRef.current.claims = true;
         setClaimLogs(res.logs);
         setClaimBadges(res.badges);
       } else {
@@ -1925,6 +2370,7 @@ export const App: React.FC = () => {
           accessToken: jwt,
           authenticated: Boolean(authSessionRef.current),
         });
+        uiTouchedRef.current.claims = true;
         setClaimLogs(res.logs);
         setClaimBadges(res.badges);
       }
@@ -1949,6 +2395,7 @@ export const App: React.FC = () => {
         curPerm ? 'daily' : 'permanent',
         { accessToken: jwt, authenticated: Boolean(authSessionRef.current) }
       );
+      uiTouchedRef.current.claims = true;
       setClaimLogs(res.logs);
       setClaimBadges(res.badges);
     },
@@ -1962,6 +2409,7 @@ export const App: React.FC = () => {
         accessToken: jwt,
         authenticated: Boolean(authSessionRef.current),
       });
+      uiTouchedRef.current.claims = true;
       setClaimLogs(res.logs);
       setClaimBadges(res.badges);
     },
@@ -1976,6 +2424,7 @@ export const App: React.FC = () => {
         currentlyPermanent ? 'daily' : 'permanent',
         { accessToken: jwt, authenticated: Boolean(authSessionRef.current) }
       );
+      uiTouchedRef.current.claims = true;
       setClaimLogs(res.logs);
       setClaimBadges(res.badges);
     },
@@ -1996,12 +2445,14 @@ export const App: React.FC = () => {
       jwt,
       Boolean(authSessionRef.current)
     );
+    uiTouchedRef.current.favorites = true;
     setFavorites(res.items);
 
     const navSiteId = item.meta?.nav_site_id;
     if (navSiteId !== undefined && navSiteId !== null) {
       const sid = String(navSiteId);
       const nextIds = navSiteFavIds.filter((id) => id !== sid);
+      uiTouchedRef.current.navSiteFavIds = true;
       setNavSiteFavIds(nextIds);
       void saveNavSiteFavIds(nextIds);
     }
@@ -2012,6 +2463,7 @@ export const App: React.FC = () => {
     setAuthError(null);
     try {
       await logoutAuthSession();
+      uiTouchedRef.current.authSession = true;
       setAuthSession(null);
       if (searchState?.mode === 'penetrate') {
         void runDeepSearch(searchState.query, undefined, '');
@@ -2244,6 +2696,20 @@ export const App: React.FC = () => {
     lang,
   ]);
 
+  const filteredAiHotspots = useMemo(() => {
+    const list = aiHotspots.data?.items ?? [];
+    const q = normalizeSearch(quickFilter);
+    return list.filter((item) => {
+      if (aiHotspotsEntity !== 'all' && item.entity !== aiHotspotsEntity) {
+        return false;
+      }
+      if (q && !item.searchText.includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [aiHotspots.data?.items, aiHotspotsEntity, quickFilter]);
+
   // Filtered + sorted cards for current Tab + SubTab + Chips + QuickFilter
   const filteredCards = useMemo<RadarCard[]>(() => {
     const q = normalizeSearch(quickFilter);
@@ -2353,6 +2819,11 @@ export const App: React.FC = () => {
           count: dealsClues.data?.totalCount,
         },
         {
+          key: 'ai_hotspots',
+          label: t(lang, 'dealsAiHotspotsTab'),
+          count: aiHotspots.data?.badgeCount ?? aiHotspots.data?.items.length,
+        },
+        {
           key: 'raw',
           label: t(lang, 'dealsRawTab'),
           count: rawPool.data?.meta.total ?? dealsClues.data?.rawPoolTotal,
@@ -2363,6 +2834,46 @@ export const App: React.FC = () => {
           count: dealsMustGrab.data?.totalCount,
         },
       ];
+
+      if (sub === 'ai_hotspots') {
+        const entityCounts = new Map<string, number>();
+        for (const item of aiHotspots.data?.items ?? []) {
+          if (!item.entity) continue;
+          entityCounts.set(item.entity, (entityCounts.get(item.entity) ?? 0) + 1);
+        }
+        const entityChips: FilterChip[] = Array.from(entityCounts.entries())
+          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+          .map(([entity, count]) => ({
+            key: entity,
+            label: entity,
+            count,
+          }));
+        const hoursOptions: SortOption[] = [
+          { key: '24', label: t(lang, 'aiHotspotsHours24') },
+          { key: '48', label: t(lang, 'aiHotspotsHours48') },
+          { key: '72', label: t(lang, 'aiHotspotsHours72') },
+          { key: '168', label: t(lang, 'aiHotspotsHours168') },
+        ];
+        return {
+          subTabs: subTabsList,
+          activeSubTab: 'ai_hotspots',
+          onSelectSubTab: handleSelectSubTab,
+          sortOptions: hoursOptions,
+          activeSort: String(aiHotspotsHours),
+          onSelectSort: (val: string) => {
+            const parsed = Number(val);
+            if (parsed === 24 || parsed === 48 || parsed === 72 || parsed === 168) {
+              setAiHotspotsHours(parsed);
+            }
+          },
+          primaryChips: entityChips,
+          activePrimary: aiHotspotsEntity,
+          onSelectPrimary: setAiHotspotsEntity,
+          primaryAllLabel: t(lang, 'allLabel'),
+          primaryAllCount: aiHotspots.data?.items.length,
+          quickPlaceholder: t(lang, 'aiHotspotsPlaceholder'),
+        };
+      }
 
       if (sub === 'raw') {
         const byChannel = rawPool.data?.meta.by_channel;
@@ -2714,7 +3225,7 @@ export const App: React.FC = () => {
       };
     }
 
-    if (activeTab === 'notes' || activeTab === 'saved') {
+    if (isLocalWorkspaceTab(activeTab)) {
       return {
         quickPlaceholder: '',
       };
@@ -2806,6 +3317,9 @@ export const App: React.FC = () => {
     subTabs,
     dealsClues.data,
     dealsMustGrab.data,
+    aiHotspots.data,
+    aiHotspotsHours,
+    aiHotspotsEntity,
     rawPool.data,
     rawPoolChannel,
     rawPoolStage,
@@ -2865,6 +3379,44 @@ export const App: React.FC = () => {
       );
     }
 
+    if (activeTab === 'bookmarks') {
+      return (
+        <BookmarksView
+          lang={lang}
+          favoritedUrlSet={favoritedUrlSet}
+          onToggleLalyFavorite={(item) =>
+            void handleToggleUrlFavorite({ ...item, sourceTab: 'bookmarks' })
+          }
+        />
+      );
+    }
+
+    if (activeTab === 'tab-stash') {
+      return (
+        <TabStashView
+          lang={lang}
+          isActive={activeTab === 'tab-stash'}
+          favoritedUrlSet={favoritedUrlSet}
+          onSaveToLalyFavorite={(item) =>
+            void handleEnsureUrlFavorite({ ...item, sourceTab: 'tab-stash' })
+          }
+        />
+      );
+    }
+
+    if (activeTab === 'tab-freezer') {
+      return (
+        <TabFreezerView
+          lang={lang}
+          isActive={activeTab === 'tab-freezer'}
+          favoritedUrlSet={favoritedUrlSet}
+          onSaveToLalyFavorite={(item) =>
+            void handleEnsureUrlFavorite({ ...item, sourceTab: 'tab-freezer' })
+          }
+        />
+      );
+    }
+
     if (activeTab === 'notes') {
       return <NotesView lang={lang} />;
     }
@@ -2884,6 +3436,54 @@ export const App: React.FC = () => {
       );
     }
 
+    if (activeTab === 'wooden-fish') {
+      return (
+        <React.Suspense
+          fallback={
+            <div className="p-4 text-[12px]" style={{ color: 'var(--muted)' }}>
+              {lang === 'zh' ? '正在加载敲木鱼…' : 'Loading Wooden Fish…'}
+            </div>
+          }
+        >
+          <div className="h-full overflow-y-auto radar-scroll">
+            <WoodenFishGame lang={lang} />
+          </div>
+        </React.Suspense>
+      );
+    }
+
+    if (activeTab === 'weapon-forge') {
+      return (
+        <React.Suspense
+          fallback={
+            <div className="p-4 text-[12px]" style={{ color: 'var(--muted)' }}>
+              {lang === 'zh' ? '正在加载强化打造…' : 'Loading Weapon Forge…'}
+            </div>
+          }
+        >
+          <div className="h-full overflow-y-auto radar-scroll">
+            <ForgeGame lang={lang} />
+          </div>
+        </React.Suspense>
+      );
+    }
+
+    if (activeTab === 'gold-mines') {
+      return (
+        <React.Suspense
+          fallback={
+            <div className="p-4 text-[12px]" style={{ color: 'var(--muted)' }}>
+              {lang === 'zh' ? '正在加载翻金寻宝…' : 'Loading Gold Mines…'}
+            </div>
+          }
+        >
+          <div className="h-full overflow-y-auto radar-scroll">
+            <GoldMinesGame lang={lang} />
+          </div>
+        </React.Suspense>
+      );
+    }
+
     if (isNavFederatedSearchActive) {
       return (
         <NavFederatedSearchView
@@ -2900,7 +3500,12 @@ export const App: React.FC = () => {
       );
     }
 
-    if (activeMeta.loading && currentPoolCards.length === 0) {
+    const isDealsAiHotspots = activeTab === 'deals' && subTabs.deals === 'ai_hotspots';
+    const activeHasItems = isDealsAiHotspots
+      ? (aiHotspots.data?.items.length ?? 0) > 0
+      : currentPoolCards.length > 0;
+
+    if (activeMeta.loading && !activeHasItems) {
       return (
         <div className="p-3 space-y-2.5">
           {[1, 2, 3, 4, 5].map((i) => (
@@ -2914,13 +3519,30 @@ export const App: React.FC = () => {
       );
     }
 
-    if (activeMeta.error && currentPoolCards.length === 0) {
+    if (activeMeta.error && !activeHasItems) {
       return (
         <ErrorCard
           lang={lang}
           sourceName={tabLabel}
           message={activeMeta.error}
           onRetry={() => ensureCurrentTabLoaded(activeTab, subTabs[activeTab], true, lang)}
+        />
+      );
+    }
+
+    if (isDealsAiHotspots && aiHotspots.data) {
+      return (
+        <AiHotspotsView
+          lang={lang}
+          items={filteredAiHotspots}
+          totalItems={aiHotspots.data.items.length}
+          badgeCount={aiHotspots.data.badgeCount}
+          from304={aiHotspots.data.from304}
+          includeDead={aiHotspotsIncludeDead}
+          onToggleIncludeDead={() => {
+            setAiHotspotsEntity('all');
+            setAiHotspotsIncludeDead((v) => !v);
+          }}
         />
       );
     }
@@ -3190,6 +3812,15 @@ export const App: React.FC = () => {
         updateStatusNote={updateStatusNote}
         onCheckUpdate={() => void handleManualCheckUpdate()}
         onOpenUpdateRelease={handleApplyOrOpenUpdate}
+        petEnabled={petActive}
+        onTogglePet={handleTogglePet}
+        enabledTabs={enabledTabs}
+        activeTab={activeTab}
+        prefsLoaded={uiPrefsLoaded}
+        onToggleTab={handleToggleEnabledTab}
+        onMoveTab={handleMoveEnabledTab}
+        onResetDefaultTabs={handleResetDefaultTabs}
+        onSelectAllTabs={handleSelectAllTabs}
       />
 
       {updateInfo?.hasUpdate && dismissedUpdateVersion !== updateInfo.latestVersion && (
@@ -3252,6 +3883,7 @@ export const App: React.FC = () => {
       <MainTabBar
         lang={lang}
         activeTab={activeTab}
+        enabledTabs={enabledTabs}
         onSelectTab={handleSelectTab}
         collapsed={tabsCollapsed}
         onToggleCollapsed={handleToggleTabsCollapsed}
@@ -3291,7 +3923,7 @@ export const App: React.FC = () => {
             {t(lang, 'clearSearch')}
           </button>
         </div>
-      ) : !calendarOpen && activeTab !== 'notes' && activeTab !== 'saved' ? (
+      ) : !calendarOpen && !isLocalWorkspaceTab(activeTab) ? (
         <FilterControls
           lang={lang}
           subTabs={filterConfig.subTabs}
@@ -3366,12 +3998,14 @@ export const App: React.FC = () => {
                         dealsClues.data.querySignature === dealsCluesQuerySig &&
                         normalizeSearch(quickFilter) === debouncedDealQuery
                       ? dealsClues.data.matchedTotal
-                      : activeTab === 'deals' &&
-                          subTabs.deals === 'raw' &&
-                          rawPool.data &&
-                          rawPool.data.querySignature === rawPoolQuerySig
-                        ? rawPool.data.total
-                        : filteredCards.length
+                      : activeTab === 'deals' && subTabs.deals === 'ai_hotspots'
+                        ? filteredAiHotspots.length
+                        : activeTab === 'deals' &&
+                            subTabs.deals === 'raw' &&
+                            rawPool.data &&
+                            rawPool.data.querySignature === rawPoolQuerySig
+                          ? rawPool.data.total
+                          : filteredCards.length
           }
           totalCount={
             activeTab === 'trending'
@@ -3390,19 +4024,22 @@ export const App: React.FC = () => {
                       ? (goBoard.data?.total ?? activeGoBoardMeta?.count ?? 0)
                       : activeTab === 'deals' && subTabs.deals === 'clues'
                         ? (dealsClues.data?.totalCount ?? 0)
-                        : activeTab === 'deals' && subTabs.deals === 'raw'
-                          ? (rawPool.data?.meta.total ?? rawPool.data?.total ?? 0)
-                          : currentPoolCards.length
+                        : activeTab === 'deals' && subTabs.deals === 'ai_hotspots'
+                          ? (aiHotspots.data?.items.length ?? 0)
+                          : activeTab === 'deals' && subTabs.deals === 'raw'
+                            ? (rawPool.data?.meta.total ?? rawPool.data?.total ?? 0)
+                            : currentPoolCards.length
           }
         />
       ) : null}
 
       <main
         ref={scrollContainerRef}
+        data-pet-feed-area="true"
         className={
-          !searchState && (calendarOpen || activeTab === 'notes' || activeTab === 'saved')
+          !searchState && (calendarOpen || isLocalWorkspaceTab(activeTab))
             ? 'flex-1 min-h-0 overflow-hidden'
-            : 'flex-1 overflow-y-auto radar-scroll'
+            : `flex-1 overflow-y-auto radar-scroll${petActive ? ' pb-14' : ''}`
         }
       >
         {searchState?.mode === 'pool' ? (
@@ -3463,8 +4100,7 @@ export const App: React.FC = () => {
         ) : (
           <>
             {!calendarOpen &&
-              activeTab !== 'notes' &&
-              activeTab !== 'saved' &&
+              !isLocalWorkspaceTab(activeTab) &&
               activeMeta.error &&
               activeMeta.fetchedAt !== null && (
                 <div
@@ -3500,6 +4136,11 @@ export const App: React.FC = () => {
           </>
         )}
       </main>
+      {petActive && (
+        <React.Suspense fallback={null}>
+          <PetMoverOverlay lang={lang} onDisable={handleDisablePet} />
+        </React.Suspense>
+      )}
     </div>
   );
 };

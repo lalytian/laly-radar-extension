@@ -1,26 +1,20 @@
 import React from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { MAIN_TAB_LABELS, t } from '../lib/i18n';
+import {
+  ALL_MAIN_TAB_IDS,
+  DEFAULT_ENABLED_TABS,
+  getGridColsClass,
+  hasGridBottomBorder,
+} from '../lib/tabRegistry';
 import type { Lang, MainTabId } from '../types/radar';
 
-export const MAIN_TAB_IDS: MainTabId[] = [
-  'deals',
-  'reset',
-  'trending',
-  'rankings',
-  'ai-cn',
-  'ai-global',
-  'cloud-cn',
-  'cloud-global',
-  'nav',
-  'blog',
-  'notes',
-  'saved',
-];
+export const MAIN_TAB_IDS: MainTabId[] = [...ALL_MAIN_TAB_IDS];
 
 interface MainTabBarProps {
   lang: Lang;
   activeTab: MainTabId;
+  enabledTabs: MainTabId[];
   onSelectTab: (tab: MainTabId) => void;
   collapsed: boolean;
   onToggleCollapsed: () => void;
@@ -29,11 +23,13 @@ interface MainTabBarProps {
 export const MainTabBar: React.FC<MainTabBarProps> = ({
   lang,
   activeTab,
+  enabledTabs,
   onSelectTab,
   collapsed,
   onToggleCollapsed,
 }) => {
   const labels = MAIN_TAB_LABELS[lang];
+  const tabs = enabledTabs.length > 0 ? enabledTabs : [...DEFAULT_ENABLED_TABS];
 
   if (collapsed) {
     return (
@@ -48,8 +44,12 @@ export const MainTabBar: React.FC<MainTabBarProps> = ({
           >
             {labels[activeTab]}
           </span>
-          <span className="text-[10.5px] tabular-nums" style={{ color: 'var(--muted)' }}>
-            ({MAIN_TAB_IDS.length})
+          <span
+            data-testid="main-tab-count"
+            className="text-[10.5px] tabular-nums"
+            style={{ color: 'var(--muted)' }}
+          >
+            ({tabs.length})
           </span>
         </div>
         <button
@@ -72,29 +72,33 @@ export const MainTabBar: React.FC<MainTabBarProps> = ({
     );
   }
 
+  const gridColsClass = getGridColsClass(tabs.length);
+
   return (
     <nav
       aria-label="主数据源导航"
+      data-testid="main-tab-bar"
       className="shrink-0 border-b"
       style={{ background: 'var(--paper)', borderColor: 'var(--line)' }}
     >
-      <div className="grid grid-cols-4">
-        {MAIN_TAB_IDS.map((tabId, idx) => {
+      <div data-testid="main-tab-grid" className={`grid ${gridColsClass}`}>
+        {tabs.map((tabId, idx) => {
           const isActive = tabId === activeTab;
-          const isTopRows = idx < 8;
+          const hasBottomBorder = hasGridBottomBorder(idx, tabs.length);
           return (
             <button
               key={tabId}
               type="button"
+              data-testid={`main-tab-${tabId}`}
               onClick={() => onSelectTab(tabId)}
               className={`relative py-1.5 px-0.5 text-center text-[11px] transition-colors cursor-pointer truncate ${
-                isTopRows ? 'border-b' : ''
+                hasBottomBorder ? 'border-b' : ''
               }`}
               style={{
                 color: isActive ? 'var(--accent)' : 'var(--muted)',
                 fontWeight: isActive ? 700 : 500,
                 background: isActive ? 'var(--soft)' : 'transparent',
-                borderColor: isTopRows ? 'var(--line)' : undefined,
+                borderColor: hasBottomBorder ? 'var(--line)' : undefined,
               }}
             >
               {labels[tabId]}

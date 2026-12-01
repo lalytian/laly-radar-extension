@@ -52,6 +52,15 @@ function badgeClass(tone?: BadgeTone): string {
   }
 }
 
+/** Hide the vendor pill when upstream data duplicates the full card title verbatim into vendor. */
+export function shouldDisplayVendorBadge(vendor: string | undefined, title: string): boolean {
+  const v = (vendor ?? '').trim();
+  if (!v) return false;
+  const normVendor = v.replace(/\s+/g, '').toLowerCase();
+  const normTitle = title.trim().replace(/\s+/g, '').toLowerCase();
+  return normVendor !== normTitle;
+}
+
 const CardSiteIcon: React.FC<{ title: string; iconUrl: string }> = ({ title, iconUrl }) => {
   const [failed, setFailed] = useState(false);
 
@@ -115,6 +124,7 @@ export const RadarCardItem: React.FC<RadarCardItemProps> = ({
   const isContentFav = Boolean(
     card.favKey && !card.favKey.startsWith('site:') && !card.favKey.startsWith('repo:')
   );
+  const showVendorBadge = shouldDisplayVendorBadge(card.vendor, card.title);
 
   const handleOpen = (e: React.MouseEvent) => {
     if (!hasUrl) return;
@@ -224,7 +234,7 @@ export const RadarCardItem: React.FC<RadarCardItemProps> = ({
   if (isCollapsibleDeal) {
     return (
       <article
-        className={`rounded-xl border p-2.5 transition-colors ${card.expired ? 'opacity-65' : ''}`}
+        className={`min-w-0 overflow-hidden rounded-xl border p-2.5 transition-colors ${card.expired ? 'opacity-65' : ''}`}
         style={{ background: 'var(--paper)', borderColor: 'var(--line)' }}
       >
         <div className="flex items-start justify-between gap-2">
@@ -301,25 +311,26 @@ export const RadarCardItem: React.FC<RadarCardItemProps> = ({
           </div>
         </div>
 
-        <div className="mt-1.5 pl-4.5 flex flex-wrap items-center gap-1">
+        <div className="mt-1.5 pl-4.5 min-w-0 flex flex-wrap items-center gap-1">
           {relTime && (
             <span className="laly-badge laly-badge-muted tabular-nums">{relTime}</span>
           )}
-          {card.vendor && (
+          {showVendorBadge && card.vendor && (
             <span
               className="laly-badge font-semibold"
+              title={card.vendor}
               style={{
                 background: 'var(--bg)',
                 color: 'var(--ink)',
                 border: '1px solid var(--line)',
               }}
             >
-              {card.vendor}
+              <span className="min-w-0 truncate">{card.vendor}</span>
             </span>
           )}
           {card.badges.map((b, i) => (
-            <span key={`${card.id}:b:${i}`} className={badgeClass(b.tone)}>
-              {b.text}
+            <span key={`${card.id}:b:${i}`} className={badgeClass(b.tone)} title={b.text}>
+              <span className="min-w-0 truncate">{b.text}</span>
             </span>
           ))}
           {countdown && (
@@ -332,7 +343,7 @@ export const RadarCardItem: React.FC<RadarCardItemProps> = ({
                     : 'laly-badge-warn'
               }`}
             >
-              <Clock className="h-2.5 w-2.5" />
+              <Clock className="h-2.5 w-2.5 shrink-0" />
               {countdown.text}
             </span>
           )}
@@ -385,7 +396,7 @@ export const RadarCardItem: React.FC<RadarCardItemProps> = ({
           >
             {card.metaLine && (
               <p
-                className="text-[11.5px] font-semibold tabular-nums"
+                className="text-[11.5px] font-semibold tabular-nums break-words"
                 style={{ color: 'var(--accent)' }}
               >
                 {card.metaLine}
@@ -463,7 +474,7 @@ export const RadarCardItem: React.FC<RadarCardItemProps> = ({
 
   return (
     <article
-      className={`rounded-xl border p-3 transition-colors ${card.expired ? 'opacity-65' : ''}`}
+      className={`min-w-0 overflow-hidden rounded-xl border p-3 transition-colors ${card.expired ? 'opacity-65' : ''}`}
       style={{ background: 'var(--paper)', borderColor: 'var(--line)' }}
     >
       <div className="flex items-start justify-between gap-2">
@@ -538,7 +549,7 @@ export const RadarCardItem: React.FC<RadarCardItemProps> = ({
         </div>
       </div>
 
-      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+      <div className="mt-1.5 min-w-0 flex flex-wrap items-center gap-1">
         {(relTime || localTime) && (
           <span
             className="laly-badge laly-badge-muted tabular-nums"
@@ -551,17 +562,18 @@ export const RadarCardItem: React.FC<RadarCardItemProps> = ({
               : relTime || localTime}
           </span>
         )}
-        {card.vendor && (
+        {showVendorBadge && card.vendor && (
           <span
             className="laly-badge font-semibold"
+            title={card.vendor}
             style={{ background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)' }}
           >
-            {card.vendor}
+            <span className="min-w-0 truncate">{card.vendor}</span>
           </span>
         )}
         {card.badges.map((b, i) => (
-          <span key={`${card.id}:b:${i}`} className={badgeClass(b.tone)}>
-            {b.text}
+          <span key={`${card.id}:b:${i}`} className={badgeClass(b.tone)} title={b.text}>
+            <span className="min-w-0 truncate">{b.text}</span>
           </span>
         ))}
         {countdown && (
@@ -574,7 +586,7 @@ export const RadarCardItem: React.FC<RadarCardItemProps> = ({
                   : 'laly-badge-warn'
             }`}
           >
-            <Clock className="h-2.5 w-2.5" />
+            <Clock className="h-2.5 w-2.5 shrink-0" />
             {countdown.text}
           </span>
         )}
@@ -582,7 +594,7 @@ export const RadarCardItem: React.FC<RadarCardItemProps> = ({
       </div>
 
       {card.metaLine && (
-        <p className="mt-1.5 text-[11.5px] font-semibold tabular-nums" style={{ color: 'var(--accent)' }}>
+        <p className="mt-1.5 text-[11.5px] font-semibold tabular-nums break-words" style={{ color: 'var(--accent)' }}>
           {card.metaLine}
         </p>
       )}

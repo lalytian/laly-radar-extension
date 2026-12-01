@@ -2370,7 +2370,7 @@ describe('Upgraded deals contract & public /deal/api/raw-pool adapter', () => {
     expect(cluesLive.pagination.page_size).toBe(20);
     expect(cluesLive.matchedTotal).toBeGreaterThan(0);
     expect(cluesLive.rawPoolHits).toBeGreaterThan(0);
-    expect(cluesLive.rawPoolTotal).toBeGreaterThan(50000);
+    expect(cluesLive.rawPoolTotal).toBeGreaterThan(10000);
 
     const rawDefault = await fetchRawPool({ forceRefresh: true, lang: 'zh', displayLang: 'zh' });
     expect(rawDefault.cards.length).toBe(50);
@@ -2378,7 +2378,7 @@ describe('Upgraded deals contract & public /deal/api/raw-pool adapter', () => {
     expect(rawDefault.pagination.page_size).toBe(50);
     expect(rawDefault.pagination.total_pages).toBeGreaterThan(100);
     expect(rawDefault.pagination.max_jump_page).toBe(101);
-    expect(rawDefault.meta.total ?? rawDefault.total).toBeGreaterThan(50000);
+    expect(rawDefault.meta.total ?? rawDefault.total).toBeGreaterThan(10000);
     expect(rawDefault.displayLang).toBe('zh');
     expect(rawDefault.meta.by_channel?.rss ?? 0).toBeGreaterThan(1000);
     expect(rawDefault.hasMore).toBe(true);

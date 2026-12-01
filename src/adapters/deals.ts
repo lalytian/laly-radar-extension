@@ -19,7 +19,7 @@ import type {
   RadarCard,
 } from '../types/radar';
 
-export type DealsSubTab = 'clues' | 'raw' | 'must_grab';
+export type DealsSubTab = 'clues' | 'ai_hotspots' | 'raw' | 'must_grab';
 export type DealsFetchableSubTab = 'clues' | 'must_grab';
 export type DealQuickMode = 'all' | 'freebie' | 'social' | 'has_code';
 

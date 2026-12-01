@@ -1,0 +1,469 @@
+@keyframes pet-idle-breath {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  50% {
+    transform: translate3d(0, 0, 0) scale(1.035, 0.965);
+  }
+}
+
+@keyframes pet-walk-hop {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  50% {
+    transform: translate3d(0, -2.5px, 0) scale(1.04, 0.96);
+  }
+}
+
+@keyframes pet-walk-boost {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  50% {
+    transform: translate3d(0, -4.5px, 0) scale(1.06, 0.93);
+  }
+}
+
+@keyframes pet-coast-dash {
+  0%, 100% {
+    transform: rotate(var(--pet-lean, 8deg)) translate3d(0, 0, 0) scale(1, 1);
+  }
+  50% {
+    transform: rotate(var(--pet-lean, 8deg)) translate3d(0, -3.5px, 0) scale(1.07, 0.92);
+  }
+}
+
+@keyframes pet-climb-wiggle {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-4.5deg);
+  }
+  50% {
+    transform: translate3d(0, -2px, 0) rotate(4.5deg);
+  }
+}
+
+@keyframes pet-rest-heave {
+  0%, 100% {
+    transform: translate3d(0, 1px, 0) scale(1.05, 0.93);
+  }
+  50% {
+    transform: translate3d(0, -1px, 0) scale(0.97, 1.03);
+  }
+}
+
+@keyframes pet-drag-sway {
+  0%, 100% {
+    transform: rotate(-6deg) scale(0.95, 1.05);
+  }
+  50% {
+    transform: rotate(6deg) scale(0.95, 1.05);
+  }
+}
+
+@keyframes pet-cry-sob {
+  0%, 100% {
+    transform: translate3d(-1.2px, 0, 0) scale(1.02, 0.96);
+  }
+  50% {
+    transform: translate3d(1.2px, 0, 0) scale(0.99, 1);
+  }
+}
+
+@keyframes pet-tear-fall {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.95;
+  }
+  50% {
+    transform: translate3d(0, 4px, 0);
+    opacity: 0.45;
+  }
+}
+
+@keyframes pet-sweat-slide {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.95;
+  }
+  50% {
+    transform: translate3d(0, 5px, 0);
+    opacity: 0.45;
+  }
+}
+
+.pet-anim-idle {
+  animation: pet-idle-breath 2.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-walk {
+  animation: pet-walk-hop 0.54s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-walk-boost {
+  animation: pet-walk-boost 0.28s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-coast {
+  animation: pet-coast-dash 0.24s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-climb {
+  animation: pet-climb-wiggle 0.42s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-climb-boost {
+  animation: pet-climb-wiggle 0.24s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-rest {
+  animation: pet-rest-heave 0.65s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-jump {
+  transform: rotate(var(--pet-lean, 12deg)) scale(0.93, 1.09);
+  will-change: transform;
+}
+
+.pet-anim-drag {
+  animation: pet-drag-sway 0.42s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-cry {
+  animation: pet-cry-sob 0.3s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-tear-a {
+  animation: pet-tear-fall 0.48s ease-in-out infinite;
+}
+
+.pet-tear-b {
+  animation: pet-tear-fall 0.48s ease-in-out infinite;
+  animation-delay: 0.24s;
+}
+
+.pet-sweat-drop {
+  animation: pet-sweat-slide 0.6s ease-in-out infinite;
+}
+
+@keyframes pet-spin-air {
+  0% {
+    transform: rotate(0deg) scale(0.96, 1.04);
+  }
+  100% {
+    transform: rotate(360deg) scale(0.96, 1.04);
+  }
+}
+
+@keyframes pet-float-vertical {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1.03, 0.97);
+  }
+  50% {
+    transform: translate3d(0, -2px, 0) scale(0.98, 1.02);
+  }
+}
+
+@keyframes pet-sway-fall {
+  0%, 100% {
+    transform: rotate(-14deg) translate3d(-1px, 0, 0);
+  }
+  50% {
+    transform: rotate(14deg) translate3d(1px, -1px, 0);
+  }
+}
+
+@keyframes pet-drone-hover {
+  0%, 100% {
+    transform: translate3d(0, -1.5px, 0) rotate(-3deg);
+  }
+  50% {
+    transform: translate3d(0, 1px, 0) rotate(3deg);
+  }
+}
+
+@keyframes pet-parachute-swing {
+  0%, 100% {
+    transform: rotate(-9deg);
+  }
+  50% {
+    transform: rotate(9deg);
+  }
+}
+
+@keyframes pet-rotor-spin {
+  0% {
+    transform: scaleX(1);
+  }
+  50% {
+    transform: scaleX(0.18);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.pet-anim-spin {
+  animation: pet-spin-air 0.42s linear infinite;
+  will-change: transform;
+}
+
+.pet-anim-float-vertical {
+  animation: pet-float-vertical 1.1s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-sway-fall {
+  animation: pet-sway-fall 0.95s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-drone {
+  animation: pet-drone-hover 0.45s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-parachute {
+  transform-origin: 50% -18px;
+  animation: pet-parachute-swing 1.3s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-drone-rotor {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pet-rotor-spin 0.12s linear infinite;
+}
+
+@keyframes pet-fall-panic {
+  0%, 100% {
+    transform: scale(0.92, 1.1) rotate(-7deg);
+  }
+  50% {
+    transform: scale(0.95, 1.07) rotate(7deg);
+  }
+}
+
+@keyframes pet-tumble-crash {
+  0% {
+    transform: rotate(0deg) scale(0.95, 1.05);
+  }
+  100% {
+    transform: rotate(-360deg) scale(0.95, 1.05);
+  }
+}
+
+@keyframes pet-dizzy-wobble {
+  0%, 100% {
+    transform: rotate(-8deg) scale(1.06, 0.92);
+  }
+  50% {
+    transform: rotate(8deg) scale(1.06, 0.92);
+  }
+}
+
+@keyframes pet-teary-quiver {
+  0%, 100% {
+    transform: translate3d(-0.7px, 0, 0) scale(1.02, 0.98);
+  }
+  50% {
+    transform: translate3d(0.7px, 0, 0) scale(1.02, 0.98);
+  }
+}
+
+@keyframes pet-dizzy-orbit {
+  0%, 100% {
+    transform: translate3d(-4px, 2px, 0);
+  }
+  50% {
+    transform: translate3d(4px, -2px, 0);
+  }
+}
+
+.pet-anim-fall-panic {
+  animation: pet-fall-panic 0.22s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-tumble {
+  animation: pet-tumble-crash 0.38s linear infinite;
+  will-change: transform;
+}
+
+.pet-anim-dizzy {
+  animation: pet-dizzy-wobble 0.7s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-teary {
+  animation: pet-teary-quiver 0.42s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-dizzy-stars {
+  animation: pet-dizzy-orbit 0.9s linear infinite;
+}
+
+@keyframes pet-sleep-breath {
+  0%, 100% {
+    transform: translate3d(0, 1.5px, 0) scale(1.06, 0.92);
+  }
+  50% {
+    transform: translate3d(0, 0, 0) scale(1.01, 0.99);
+  }
+}
+
+@keyframes pet-zzz-float {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.75);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate3d(8px, -14px, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+@keyframes pet-yawn-stretch {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  35%, 65% {
+    transform: translate3d(0, -2px, 0) scale(0.92, 1.12);
+  }
+}
+
+@keyframes pet-peek-lean {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1, 1);
+  }
+  30%, 70% {
+    transform: translate3d(calc(var(--pet-peek-dir, 1) * 5px), 1px, 0)
+      rotate(calc(var(--pet-peek-dir, 1) * 11deg))
+      scale(0.96, 1.04);
+  }
+}
+
+@keyframes pet-jelly-wobble {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  20% {
+    transform: translate3d(0, 2px, 0) scale(1.18, 0.82);
+  }
+  45% {
+    transform: translate3d(0, -5px, 0) scale(0.88, 1.14);
+  }
+  70% {
+    transform: translate3d(0, 1px, 0) scale(1.08, 0.92);
+  }
+  85% {
+    transform: translate3d(0, -1.5px, 0) scale(0.96, 1.04);
+  }
+}
+
+@keyframes pet-roll-360 {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(0.95, 1.03);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0) rotate(calc(var(--pet-peek-dir, 1) * 180deg)) scale(0.95, 1.03);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(calc(var(--pet-peek-dir, 1) * 360deg)) scale(0.95, 1.03);
+  }
+}
+
+@keyframes pet-chew-munch {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1.02, 0.98);
+  }
+  50% {
+    transform: translate3d(0, -1.5px, 0) scale(0.96, 1.05);
+  }
+}
+
+@keyframes pet-chew-mouth-bob {
+  0%, 100% {
+    transform: scale(1.15, 0.55);
+  }
+  50% {
+    transform: scale(0.9, 1.25);
+  }
+}
+
+@keyframes pet-accessory-sway {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-2deg);
+  }
+  50% {
+    transform: translate3d(0, -0.5px, 0) rotate(2deg);
+  }
+}
+
+.pet-anim-sleep {
+  animation: pet-sleep-breath 3.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-zzz-a {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pet-zzz-float 2.2s ease-out infinite;
+}
+
+.pet-zzz-b {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pet-zzz-float 2.2s ease-out infinite;
+  animation-delay: 1.1s;
+}
+
+.pet-anim-yawn {
+  animation: pet-yawn-stretch 1.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-peek {
+  animation: pet-peek-lean 2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-jelly {
+  animation: pet-jelly-wobble 0.9s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-anim-roll {
+  animation: pet-roll-360 0.75s linear infinite;
+  will-change: transform;
+}
+
+.pet-anim-chew {
+  animation: pet-chew-munch 0.42s ease-in-out infinite;
+  will-change: transform;
+}
+
+.pet-chew-mouth {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pet-chew-mouth-bob 0.28s ease-in-out infinite;
+}
+
+.pet-accessory-sway {
+  transform-box: fill-box;
+  transform-origin: 50% 80%;
+  animation: pet-accessory-sway 2.6s ease-in-out infinite;
+}

@@ -7,6 +7,13 @@ import type {
   SearchEngineId,
   TrendingSortMode,
 } from '../types/radar';
+import {
+  DEFAULT_ENABLED_TABS,
+  getTabDefaultSubTabs,
+  isValidMainTabId,
+  normalizeEnabledTabs,
+  resolveActiveTab,
+} from './tabRegistry';
 
 export const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes for semi-static catalogs
 export const DEALS_CACHE_TTL_MS = 3 * 60 * 1000; // 3 minutes for live deals radar
@@ -166,6 +173,7 @@ export function clearBadge(): void {
 
 export interface UiPrefs {
   activeTab: MainTabId;
+  enabledTabs: MainTabId[];
   activeSubTabs: Record<string, string>;
   searchEngine: SearchEngineId;
   searchCollapsed: boolean;
@@ -177,37 +185,10 @@ export interface UiPrefs {
   trendingSort: TrendingSortMode;
 }
 
-const VALID_MAIN_TABS = new Set<MainTabId>([
-  'deals',
-  'reset',
-  'trending',
-  'rankings',
-  'ai-cn',
-  'ai-global',
-  'cloud-cn',
-  'cloud-global',
-  'nav',
-  'blog',
-  'notes',
-  'saved',
-]);
-
 const DEFAULT_PREFS: UiPrefs = {
   activeTab: 'deals',
-  activeSubTabs: {
-    deals: 'clues',
-    reset: 'all',
-    trending: 'hot',
-    rankings: 'all',
-    'ai-cn': 'benefits',
-    'ai-global': 'benefits',
-    'cloud-cn': 'all',
-    'cloud-global': 'all',
-    nav: 'tree',
-    blog: 'all',
-    notes: 'default',
-    saved: 'all',
-  },
+  enabledTabs: [...DEFAULT_ENABLED_TABS],
+  activeSubTabs: getTabDefaultSubTabs(),
   searchEngine: 'pool',
   searchCollapsed: false,
   tabsCollapsed: false,
@@ -220,14 +201,31 @@ const DEFAULT_PREFS: UiPrefs = {
 
 export async function loadUiPrefs(): Promise<UiPrefs> {
   const saved = await storageGet<Partial<UiPrefs>>(UI_PREFS_KEY);
-  if (!saved) return { ...DEFAULT_PREFS, activeSubTabs: { ...DEFAULT_PREFS.activeSubTabs } };
-  const safeTab =
-    saved.activeTab && VALID_MAIN_TABS.has(saved.activeTab)
-      ? saved.activeTab
-      : DEFAULT_PREFS.activeTab;
-  const mergedSubTabs = { ...DEFAULT_PREFS.activeSubTabs, ...(saved.activeSubTabs ?? {}) };
+  if (!saved || typeof saved !== 'object') {
+    return {
+      ...DEFAULT_PREFS,
+      enabledTabs: [...DEFAULT_ENABLED_TABS],
+      activeSubTabs: getTabDefaultSubTabs(),
+    };
+  }
+  let enabledTabs: MainTabId[];
+  if (saved.enabledTabs === undefined) {
+    const base = [...DEFAULT_ENABLED_TABS];
+    if (isValidMainTabId(saved.activeTab) && !base.includes(saved.activeTab)) {
+      base.push(saved.activeTab);
+    }
+    enabledTabs = base;
+  } else {
+    enabledTabs = normalizeEnabledTabs(saved.enabledTabs, DEFAULT_ENABLED_TABS);
+  }
+  const safeTab = resolveActiveTab(saved.activeTab, enabledTabs);
+  const mergedSubTabs = {
+    ...getTabDefaultSubTabs(),
+    ...(saved.activeSubTabs && typeof saved.activeSubTabs === 'object' ? saved.activeSubTabs : {}),
+  };
   if (
     mergedSubTabs.deals !== 'clues' &&
+    mergedSubTabs.deals !== 'ai_hotspots' &&
     mergedSubTabs.deals !== 'raw' &&
     mergedSubTabs.deals !== 'must_grab'
   ) {
@@ -235,6 +233,7 @@ export async function loadUiPrefs(): Promise<UiPrefs> {
   }
   return {
     activeTab: safeTab,
+    enabledTabs,
     activeSubTabs: mergedSubTabs,
     searchEngine: saved.searchEngine ?? DEFAULT_PREFS.searchEngine,
     searchCollapsed: Boolean(saved.searchCollapsed),
@@ -247,16 +246,31 @@ export async function loadUiPrefs(): Promise<UiPrefs> {
   };
 }
 
-export async function saveUiPrefs(partial: Partial<UiPrefs>): Promise<void> {
-  const current = await loadUiPrefs();
-  await storageSet(UI_PREFS_KEY, {
-    ...current,
-    ...partial,
-    activeSubTabs: {
-      ...current.activeSubTabs,
-      ...(partial.activeSubTabs ?? {}),
-    },
+let uiPrefsSaveQueue: Promise<unknown> = Promise.resolve();
+
+export function saveUiPrefs(partial: Partial<UiPrefs>): Promise<UiPrefs> {
+  const run = uiPrefsSaveQueue.then(async () => {
+    const current = await loadUiPrefs();
+    const nextEnabledTabs =
+      partial.enabledTabs !== undefined
+        ? normalizeEnabledTabs(partial.enabledTabs, current.enabledTabs)
+        : current.enabledTabs;
+    const nextActiveTab = resolveActiveTab(partial.activeTab ?? current.activeTab, nextEnabledTabs);
+    const nextPrefs: UiPrefs = {
+      ...current,
+      ...partial,
+      enabledTabs: nextEnabledTabs,
+      activeTab: nextActiveTab,
+      activeSubTabs: {
+        ...current.activeSubTabs,
+        ...(partial.activeSubTabs ?? {}),
+      },
+    };
+    await storageSet(UI_PREFS_KEY, nextPrefs);
+    return nextPrefs;
   });
+  uiPrefsSaveQueue = run.catch(() => undefined);
+  return run;
 }
 
 export interface RadarApiSettings {

@@ -691,20 +691,32 @@ export const DeepSearchView: React.FC<DeepSearchViewProps> = ({
                 </div>
 
                 {/* 元数据标签 */}
-                <div className="flex flex-wrap items-center gap-1">
+                <div className="min-w-0 flex flex-wrap items-center gap-1">
                   {relTime && <span className="laly-badge laly-badge-muted tabular-nums">{relTime}</span>}
-                  {row.source_key && <span className="laly-badge laly-badge-blue">{row.source_key}</span>}
+                  {row.source_key && (
+                    <span className="laly-badge laly-badge-blue" title={row.source_key}>
+                      <span className="min-w-0 truncate">{row.source_key}</span>
+                    </span>
+                  )}
                   {row.l0_l1_stage && (
-                    <span className="laly-badge laly-badge-muted">{row.l0_l1_stage}</span>
+                    <span className="laly-badge laly-badge-muted" title={row.l0_l1_stage}>
+                      <span className="min-w-0 truncate">{row.l0_l1_stage}</span>
+                    </span>
                   )}
                   {row.filter_status && (
-                    <span className="laly-badge laly-badge-accent">{row.filter_status}</span>
+                    <span className="laly-badge laly-badge-accent" title={row.filter_status}>
+                      <span className="min-w-0 truncate">{row.filter_status}</span>
+                    </span>
                   )}
                   {row.primary_track && (
-                    <span className="laly-badge laly-badge-accent">{row.primary_track}</span>
+                    <span className="laly-badge laly-badge-accent" title={row.primary_track}>
+                      <span className="min-w-0 truncate">{row.primary_track}</span>
+                    </span>
                   )}
                   {row.legacy_ref && (
-                    <span className="laly-badge laly-badge-muted">{row.legacy_ref}</span>
+                    <span className="laly-badge laly-badge-muted" title={row.legacy_ref}>
+                      <span className="min-w-0 truncate">{row.legacy_ref}</span>
+                    </span>
                   )}
                 </div>
 

@@ -1,8 +1,20 @@
-import React, { useMemo, useState } from 'react';
-import { Cloud, ExternalLink, RefreshCw, Star, Trash2, TrendingUp, X } from 'lucide-react';
-import { formatStarsCount, formatVendorInitial, normalizeSearch, openExternalUrl } from '../lib/format';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Bookmark, Check, Cloud, ExternalLink, RefreshCw, Star, Trash2, TrendingUp, X } from 'lucide-react';
+import { formatStarsCount, formatVendorInitial, normalizeSearch, openExternalUrl, safeUrl } from '../lib/format';
+import { normalizeUrlForBookmarkMatch } from '../lib/favorites';
 import { MAIN_TAB_LABELS, t } from '../lib/i18n';
+import {
+  checkBookmarkPermissions,
+  fetchBookmarksTree,
+} from '../features/browser-bookmarks/bookmarksApi';
+import {
+  buildBookmarkedUrlSet,
+  syncFavoritesBatchToChromeBookmarks,
+  syncSingleFavoriteToChromeBookmark,
+} from '../features/browser-bookmarks/bookmarkSync';
+import { BOOKMARKS_OPTIONAL_PERMISSIONS } from '../features/browser-bookmarks/types';
 import type { FavoriteItem, Lang, MainTabId, TrendingRepoItem } from '../types/radar';
+import { shouldDisplayVendorBadge } from './RadarCardItem';
 import { VendorMedal } from './VendorMedal';
 
 type SavedFilterKind = 'all' | 'content' | 'site' | 'repo';
@@ -30,6 +42,134 @@ export const SavedFavoritesView: React.FC<SavedFavoritesViewProps> = ({
 }) => {
   const [kindFilter, setKindFilter] = useState<SavedFilterKind>('all');
   const [query, setQuery] = useState('');
+  const [hasBookmarksPerm, setHasBookmarksPerm] = useState(false);
+  const [bookmarkedUrlSet, setBookmarkedUrlSet] = useState<Set<string>>(() => new Set());
+  const [bookmarkSyncBusy, setBookmarkSyncBusy] = useState(false);
+  const [bookmarkSyncNotice, setBookmarkSyncNotice] = useState('');
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showSyncNotice = useCallback((msg: string) => {
+    setBookmarkSyncNotice(msg);
+    if (noticeTimerRef.current !== null) {
+      clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = setTimeout(() => {
+      noticeTimerRef.current = null;
+      setBookmarkSyncNotice('');
+    }, 3500);
+  }, []);
+
+  const refreshBookmarkedState = useCallback(async () => {
+    const perm = await checkBookmarkPermissions();
+    setHasBookmarksPerm(perm.bookmarks);
+    if (!perm.bookmarks) {
+      setBookmarkedUrlSet(new Set());
+      return;
+    }
+    try {
+      const tree = await fetchBookmarksTree();
+      setBookmarkedUrlSet(buildBookmarkedUrlSet(tree));
+    } catch {
+      // Ignore silent tree refresh failures
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshBookmarkedState();
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
+      }
+    };
+  }, [refreshBookmarkedState]);
+
+  const ensureBookmarksPermission = async (): Promise<boolean> => {
+    if (hasBookmarksPerm) return true;
+    const perm = await checkBookmarkPermissions();
+    if (perm.bookmarks) {
+      setHasBookmarksPerm(true);
+      return true;
+    }
+    if (typeof chrome === 'undefined' || typeof chrome.permissions?.request !== 'function') {
+      showSyncNotice(lang === 'zh' ? '当前环境不支持书签权限申请' : 'Bookmarks permissions API unavailable');
+      return false;
+    }
+    const granted = await chrome.permissions.request({
+      permissions: BOOKMARKS_OPTIONAL_PERMISSIONS,
+    });
+    if (!granted) {
+      showSyncNotice(lang === 'zh' ? '未授予书签权限' : 'Bookmarks permission not granted');
+      return false;
+    }
+    setHasBookmarksPerm(true);
+    return true;
+  };
+
+  const handleBatchExportToBookmarks = async () => {
+    if (bookmarkSyncBusy) return;
+    setBookmarkSyncBusy(true);
+    try {
+      const allowed = await ensureBookmarksPermission();
+      if (!allowed) return;
+      const targets = filtered
+        .map((fav) => {
+          const isRepo = fav.item_type === 'repo';
+          const repoFullName = isRepo
+            ? String(fav.meta?.full_name || fav.title || fav.item_key.replace(/^repo:/, ''))
+            : '';
+          const href = safeUrl(fav.url || (isRepo ? `https://github.com/${repoFullName}` : ''));
+          return {
+            title: fav.title || repoFullName || fav.item_key,
+            url: href,
+          };
+        })
+        .filter((item) => Boolean(item.url));
+
+      if (targets.length === 0) {
+        showSyncNotice(lang === 'zh' ? '当前列表暂无有效网址可导出' : 'No valid URLs to export');
+        return;
+      }
+      const res = await syncFavoritesBatchToChromeBookmarks(targets);
+      await refreshBookmarkedState();
+      showSyncNotice(
+        lang === 'zh'
+          ? `已同步到「Laly 收藏」文件夹：新增 ${res.createdCount} 条，跳过已存在 ${res.skippedExistingCount} 条`
+          : `Synced to "Laly 收藏": added ${res.createdCount}, skipped ${res.skippedExistingCount} existing`
+      );
+    } catch {
+      showSyncNotice(lang === 'zh' ? '同步到浏览器书签失败，请重试' : 'Failed to sync to Chrome Bookmarks');
+    } finally {
+      setBookmarkSyncBusy(false);
+    }
+  };
+
+  const handleExportSingleToBookmark = async (fav: FavoriteItem, href: string) => {
+    if (bookmarkSyncBusy || !href) return;
+    setBookmarkSyncBusy(true);
+    try {
+      const allowed = await ensureBookmarksPermission();
+      if (!allowed) return;
+      const res = await syncSingleFavoriteToChromeBookmark({
+        title: fav.title || fav.item_key,
+        url: href,
+      });
+      await refreshBookmarkedState();
+      showSyncNotice(
+        res.created
+          ? lang === 'zh'
+            ? '已推送到浏览器书签「Laly 收藏」'
+            : 'Saved to Chrome Bookmarks ("Laly 收藏")'
+          : lang === 'zh'
+            ? '浏览器书签中已存在该网址'
+            : 'Already exists in Chrome Bookmarks'
+      );
+    } catch {
+      showSyncNotice(lang === 'zh' ? '推送到浏览器书签失败' : 'Failed to push bookmark');
+    } finally {
+      setBookmarkSyncBusy(false);
+    }
+  };
 
   const counts = useMemo(() => {
     let content = 0;
@@ -79,19 +219,51 @@ export const SavedFavoritesView: React.FC<SavedFavoritesViewProps> = ({
             <span>{signedIn ? t(lang, 'favSyncedCloud') : t(lang, 'favLocalGuest')}</span>
           </div>
 
-          {signedIn && (
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              disabled={syncing}
-              onClick={onSyncCloud}
-              className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
-              style={{ background: 'var(--paper)', borderColor: 'var(--line)', color: 'var(--accent)' }}
+              data-testid="saved-export-bookmarks-btn"
+              disabled={bookmarkSyncBusy || filtered.length === 0}
+              onClick={() => void handleBatchExportToBookmarks()}
+              className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer hover:border-[var(--accent)] disabled:opacity-50 disabled:cursor-not-allowed"
+              style={{ background: 'var(--paper)', borderColor: 'var(--line)', color: 'var(--ink)' }}
             >
-              <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
-              <span>{syncing ? t(lang, 'favSyncing') : t(lang, 'favSyncBtn')}</span>
+              <Bookmark className="h-3 w-3" style={{ color: 'var(--accent)' }} />
+              <span>{lang === 'zh' ? '同步到书签' : 'To Bookmarks'}</span>
             </button>
-          )}
+
+            {signedIn && (
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={onSyncCloud}
+                className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
+                style={{ background: 'var(--paper)', borderColor: 'var(--line)', color: 'var(--accent)' }}
+              >
+                <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
+                <span>{syncing ? t(lang, 'favSyncing') : t(lang, 'favSyncBtn')}</span>
+              </button>
+            )}
+          </div>
         </div>
+
+        {bookmarkSyncNotice && (
+          <div
+            data-testid="saved-bookmark-sync-notice"
+            className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[11px] font-medium"
+            style={{ background: 'var(--soft)', color: 'var(--accent)' }}
+          >
+            <span className="min-w-0 flex-1">{bookmarkSyncNotice}</span>
+            <button
+              type="button"
+              onClick={() => setBookmarkSyncNotice('')}
+              className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded cursor-pointer"
+              aria-label="Close"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
 
         <div className="flex items-center gap-1 overflow-x-auto radar-scroll-x pb-0.5">
           {filterTabs.map((tab) => (
@@ -130,7 +302,7 @@ export const SavedFavoritesView: React.FC<SavedFavoritesViewProps> = ({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto radar-scroll p-3 space-y-2">
+      <div className="flex-1 overflow-y-auto radar-scroll p-3 pb-14 space-y-2">
         {filtered.length === 0 ? (
           <div className="p-8 text-center text-[12px]" style={{ color: 'var(--muted)' }}>
             {t(lang, 'favEmpty')}
@@ -158,10 +330,13 @@ export const SavedFavoritesView: React.FC<SavedFavoritesViewProps> = ({
                   ? t(lang, 'favContentTab')
                   : t(lang, 'favSitesTab');
 
+            const displayTitle = fav.title || repoFullName || fav.item_key;
+            const showMetaVendor = shouldDisplayVendorBadge(metaVendor, displayTitle);
+
             return (
               <article
                 key={fav.item_key}
-                className="rounded-xl border p-2.5 flex items-start justify-between gap-2"
+                className="min-w-0 overflow-hidden rounded-xl border p-2.5 flex items-start justify-between gap-2"
                 style={{ background: 'var(--paper)', borderColor: 'var(--line)' }}
               >
                 <div className="flex items-start gap-2 min-w-0 flex-1">
@@ -202,16 +377,18 @@ export const SavedFavoritesView: React.FC<SavedFavoritesViewProps> = ({
                       <div className="text-[12.5px] font-semibold break-words">{fav.title || fav.item_key}</div>
                     )}
 
-                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                    <div className="mt-1 min-w-0 flex flex-wrap items-center gap-1">
                       <span className="laly-badge laly-badge-accent">
                         {isRepo ? 'GitHub' : sourceLabel}
                       </span>
-                      {metaVendor && (
-                        <span className="laly-badge laly-badge-muted font-semibold">{metaVendor}</span>
+                      {showMetaVendor && metaVendor && (
+                        <span className="laly-badge laly-badge-muted font-semibold" title={metaVendor}>
+                          <span className="min-w-0 truncate">{metaVendor}</span>
+                        </span>
                       )}
                       {metaBadges.map((b, i) => (
-                        <span key={`${fav.item_key}:b:${i}`} className="laly-badge laly-badge-muted">
-                          {b}
+                        <span key={`${fav.item_key}:b:${i}`} className="laly-badge laly-badge-muted" title={b}>
+                          <span className="min-w-0 truncate">{b}</span>
                         </span>
                       ))}
                       {isRepo && (
@@ -247,16 +424,52 @@ export const SavedFavoritesView: React.FC<SavedFavoritesViewProps> = ({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onRemoveFavorite(fav)}
-                  title={t(lang, 'favoriteRemove')}
-                  aria-label={t(lang, 'favoriteRemove')}
-                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border cursor-pointer hover:border-[var(--danger-fg)]"
-                  style={{ borderColor: 'var(--line)', background: 'var(--bg)', color: 'var(--muted)' }}
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  {safeUrl(href) && (() => {
+                    const normalizedHref = normalizeUrlForBookmarkMatch(safeUrl(href));
+                    const isAlreadyBookmarked = Boolean(normalizedHref && bookmarkedUrlSet.has(normalizedHref));
+                    return (
+                      <button
+                        type="button"
+                        data-testid={`saved-item-to-bookmark-${fav.item_key}`}
+                        disabled={bookmarkSyncBusy}
+                        onClick={() => void handleExportSingleToBookmark(fav, safeUrl(href))}
+                        title={
+                          isAlreadyBookmarked
+                            ? lang === 'zh'
+                              ? '已在 Chrome 书签中'
+                              : 'Already in Chrome Bookmarks'
+                            : lang === 'zh'
+                              ? '推送到 Chrome 书签「Laly 收藏」'
+                              : 'Push to Chrome Bookmarks'
+                        }
+                        aria-label={lang === 'zh' ? '推送到 Chrome 书签' : 'Push to Chrome Bookmarks'}
+                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border cursor-pointer hover:border-[var(--accent)] disabled:opacity-50"
+                        style={{
+                          borderColor: isAlreadyBookmarked ? 'var(--accent)' : 'var(--line)',
+                          background: isAlreadyBookmarked ? 'var(--soft)' : 'var(--bg)',
+                          color: isAlreadyBookmarked ? 'var(--accent)' : 'var(--muted)',
+                        }}
+                      >
+                        {isAlreadyBookmarked ? (
+                          <Check className="h-3 w-3" />
+                        ) : (
+                          <Bookmark className="h-3 w-3" />
+                        )}
+                      </button>
+                    );
+                  })()}
+                  <button
+                    type="button"
+                    onClick={() => onRemoveFavorite(fav)}
+                    title={t(lang, 'favoriteRemove')}
+                    aria-label={t(lang, 'favoriteRemove')}
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border cursor-pointer hover:border-[var(--danger-fg)]"
+                    style={{ borderColor: 'var(--line)', background: 'var(--bg)', color: 'var(--muted)' }}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
               </article>
             );
           })
