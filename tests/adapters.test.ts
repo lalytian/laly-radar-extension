@@ -355,7 +355,7 @@ describe('Search engines & GitHub federated search (C1, C4, C5)', () => {
         json: async () => ({
           query: '小豆',
           mode: 'penetrated',
-          user: 'tianli',
+          user: 'demo',
           total: 1,
           marked_total: 1,
           layers: {
@@ -374,7 +374,7 @@ describe('Search engines & GitHub federated search (C1, C4, C5)', () => {
                       signal_id: 219651,
                       mark_type: 'useful',
                       note: '标记功能验证',
-                      marked_by: 'tianli#1',
+                      marked_by: 'demo#1',
                     },
                   ],
                 },
@@ -418,14 +418,14 @@ describe('Search engines & GitHub federated search (C1, C4, C5)', () => {
         Authorization: 'Bearer jwt-abc',
       });
       expect(res.mode).toBe('penetrated');
-      expect(res.user).toBe('tianli');
+      expect(res.user).toBe('demo');
       expect(res.layers.raw_signals.rows).toHaveLength(1);
       expect(res.layers.raw_signals.rows[0].signal_id).toBe(219651);
       expect(res.layers.raw_signals.rows[0].marks[0].mark_type).toBe('useful');
       expect(res.layers.primary_filtered_pool.error).toContain('UndefinedColumn');
 
       const addRes = await markSearchHit(
-        { signalId: 219651, markType: 'pinned', action: 'add', note: '重点跟进', markedBy: 'tianli#1' },
+        { signalId: 219651, markType: 'pinned', action: 'add', note: '重点跟进', markedBy: 'demo#1' },
         'valid-token',
         'jwt-abc'
       );

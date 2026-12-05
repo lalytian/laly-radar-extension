@@ -19,7 +19,7 @@ describe('privacySanitizer — URL filtering and sensitive query stripping', () 
     expect(isPrivateOrBlockedUrl('http://172.16.5.4:8000')).toBe(true);
     expect(isPrivateOrBlockedUrl('http://172.31.255.254')).toBe(true);
     expect(isPrivateOrBlockedUrl('http://192.168.1.1/')).toBe(true);
-    expect(isPrivateOrBlockedUrl('https://100.70.32.80:8081')).toBe(true);
+    expect(isPrivateOrBlockedUrl('https://100.64.0.10:8080')).toBe(true);
     expect(isPrivateOrBlockedUrl('http://100.127.255.1')).toBe(true);
     expect(isPrivateOrBlockedUrl('http://[::1]:8080')).toBe(true);
   });

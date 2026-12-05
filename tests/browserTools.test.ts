@@ -394,12 +394,12 @@ describe('browser-tools/protection', () => {
       sanitizeTabFreezerPrefs({
         autoFreezeMinutes: 99,
         lockedTabIds: [12, 12, -3, 1.5, '9', 25],
-        domainWhitelist: [' https://GitHub.com/foo ', 'github.com', '*', 'docs.lalyvip.com:8443'],
+        domainWhitelist: [' https://GitHub.com/foo ', 'github.com', '*', 'docs.example.com:8443'],
       })
     ).toEqual({
       autoFreezeMinutes: 0,
       lockedTabIds: [12, 25],
-      domainWhitelist: ['github.com', 'docs.lalyvip.com'],
+      domainWhitelist: ['github.com', 'docs.example.com'],
     });
 
     const saved = await saveTabFreezerPrefs({

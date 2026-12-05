@@ -569,17 +569,17 @@ describe('tab-freezer — smart protection priority & whitelist validation', () 
     vi.stubGlobal('chrome', harness.chrome);
 
     let prefs = DEFAULT_TAB_FREEZER_PREFS;
-    const oneClick = await whitelistActiveTabDomain(prefs, 'https://Docs.LalyVIP.com/guide');
+    const oneClick = await whitelistActiveTabDomain(prefs, 'https://Docs.Demo.Test/guide');
     expect(oneClick.ok).toBe(true);
     if (oneClick.ok) {
-      expect(oneClick.domain).toBe('docs.lalyvip.com');
+      expect(oneClick.domain).toBe('docs.demo.test');
       prefs = oneClick.prefs;
     }
 
     const manual = await addWhitelistDomain(prefs, 'example.com:8443');
     expect(manual.ok).toBe(true);
     if (manual.ok) {
-      expect(manual.prefs.domainWhitelist).toEqual(['docs.lalyvip.com', 'example.com']);
+      expect(manual.prefs.domainWhitelist).toEqual(['docs.demo.test', 'example.com']);
       prefs = manual.prefs;
     }
 
@@ -589,7 +589,7 @@ describe('tab-freezer — smart protection priority & whitelist validation', () 
       expect(duplicate.added).toBe(false);
     }
 
-    const afterRemove = await removeWhitelistDomain(prefs, 'docs.lalyvip.com');
+    const afterRemove = await removeWhitelistDomain(prefs, 'docs.demo.test');
     expect(afterRemove.domainWhitelist).toEqual(['example.com']);
   });
 });
@@ -761,7 +761,7 @@ describe('tab-freezer/sweep — background idle tracking, mutex, seeding & dynam
         makeTab({ id: 6, audible: true, url: 'https://audible.com' }), // protected
         makeTab({ id: 7, url: 'chrome://extensions' }), // protected
         makeTab({ id: 8, url: 'https://locked.com' }), // protected via lock
-        makeTab({ id: 9, url: 'https://docs.lalyvip.com' }), // protected via whitelist
+        makeTab({ id: 9, url: 'https://app.lalyvip.com' }), // protected via whitelist
         makeTab({ id: 10, discarded: true, url: 'https://already-frozen.com' }), // already frozen
       ],
       initialStorage: {
