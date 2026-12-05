@@ -1,0 +1,506 @@
+@keyframes laly-fish-float {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.86);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(-50%, -2px) scale(1.04);
+  }
+  68% {
+    opacity: 0.82;
+    transform: translate(-50%, -20px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -30px) scale(0.96);
+  }
+}
+
+@keyframes laly-fish-ripple {
+  0% {
+    opacity: 0.62;
+    transform: scale(0.68);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.48);
+  }
+}
+
+@keyframes laly-fish-spark {
+  0% {
+    opacity: 0.95;
+    transform: translate(-50%, -50%) scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--sx, 0px)), calc(-50% + var(--sy, -18px))) scale(0.2);
+  }
+}
+
+@keyframes laly-forge-shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-4px) rotate(-1deg);
+  }
+  45% {
+    transform: translateX(4px) rotate(1deg);
+  }
+  70% {
+    transform: translateX(-2px);
+  }
+}
+
+@keyframes laly-forge-fill {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes laly-forge-sparkle {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.4) rotate(0deg);
+  }
+  22% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--fx, 0px) * 0.45), calc(-50% + var(--fy, 0px) * 0.45))
+      scale(1.15) rotate(35deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--fx, 0px)), calc(-50% + var(--fy, 0px)))
+      scale(0.25) rotate(90deg);
+  }
+}
+
+@keyframes laly-forge-halo {
+  0% {
+    opacity: 0.78;
+    transform: scale(0.75);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.42);
+  }
+}
+
+@keyframes laly-forge-shard-fall {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1) rotate(0deg);
+  }
+  24% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--sx, 0px) * 0.5), calc(-50% - 10px))
+      scale(1.05) rotate(calc(var(--sr, 90deg) * 0.4));
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--sx, 0px)), calc(-50% + var(--sy, 38px)))
+      scale(0.65) rotate(var(--sr, 180deg));
+  }
+}
+
+@keyframes laly-forge-sheen {
+  0%, 60% {
+    opacity: 0;
+    transform: translateX(-110%) skewX(-22deg);
+  }
+  78% {
+    opacity: 0.42;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(180%) skewX(-22deg);
+  }
+}
+
+@keyframes laly-forge-levelup {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes laly-forge-bar-shimmer {
+  0% {
+    transform: translateX(-120%) skewX(-20deg);
+  }
+  100% {
+    transform: translateX(480%) skewX(-20deg);
+  }
+}
+
+@keyframes laly-forge-bar-flicker {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+@keyframes laly-forge-bar-tremble {
+  0%, 100% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(-1.2px, -0.5px);
+  }
+  50% {
+    transform: translate(1.2px, 0.5px);
+  }
+  75% {
+    transform: translate(-0.8px, 0.5px);
+  }
+}
+
+@keyframes laly-forge-bar-tremble-intense {
+  0%, 100% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  20% {
+    transform: translate(-2.2px, -0.8px) rotate(-0.5deg);
+  }
+  45% {
+    transform: translate(2.2px, 0.8px) rotate(0.5deg);
+  }
+  70% {
+    transform: translate(-1.6px, 0.6px) rotate(-0.3deg);
+  }
+}
+
+@keyframes laly-forge-bar-spark {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 0) scale(0.5);
+  }
+  22% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--bx, 0px) * 0.4), calc(var(--by, -14px) * 0.4)) scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--bx, 0px)), var(--by, -18px)) scale(0.2);
+  }
+}
+
+@keyframes laly-forge-bar-firework {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.3);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--bx, 0px) * 0.45), calc(-50% + var(--by, 0px) * 0.45)) scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--bx, 0px)), calc(-50% + var(--by, 0px))) scale(0.25);
+  }
+}
+
+@keyframes laly-forge-bar-fw-ring {
+  0% {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(0.35);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.55);
+  }
+}
+
+/* Living Weapon Idle Animations */
+@keyframes laly-sword-float {
+  0%, 100% {
+    transform: translateY(0px) rotate(-1deg);
+  }
+  50% {
+    transform: translateY(-3.5px) rotate(1.5deg);
+  }
+}
+
+@keyframes laly-sword-halo-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes laly-sword-flame-pulse {
+  0% {
+    opacity: 0.65;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes laly-sword-rune-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+}
+
+/* Linked Charging Choreography (Sword + Rings + Energy Stream + Stage Rumble) */
+@keyframes laly-sword-charge-vibe {
+  0%, 100% {
+    transform: translate(0px, -1px) rotate(0deg);
+  }
+  25% {
+    transform: translate(-1.4px, -2.5px) rotate(-1.6deg);
+  }
+  75% {
+    transform: translate(1.4px, -0.5px) rotate(1.6deg);
+  }
+}
+
+@keyframes laly-sword-charge-vibe-intense {
+  0%, 100% {
+    transform: translate(0px, -2px) rotate(0deg) scale(1.02);
+  }
+  20% {
+    transform: translate(-2.6px, -4px) rotate(-3deg) scale(1.04);
+  }
+  50% {
+    transform: translate(2.6px, -1px) rotate(3deg) scale(1.03);
+  }
+  80% {
+    transform: translate(-1.8px, -3px) rotate(-2deg) scale(1.05);
+  }
+}
+
+@keyframes laly-sword-charge-ring {
+  0% {
+    opacity: 0;
+    transform: scale(1.4);
+  }
+  30% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.62);
+  }
+}
+
+@keyframes laly-stage-energy-rise {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 0px) scale(0.75);
+  }
+  20% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--ex, 0px) * 0.2), calc(var(--ey, -110px) * 0.2)) scale(1.15);
+  }
+  80% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--ex, 0px)), var(--ey, -110px)) scale(0.35);
+  }
+}
+
+@keyframes laly-stage-card-rumble {
+  0%, 100% {
+    transform: translate(0px, 0px);
+  }
+  25% {
+    transform: translate(-1px, -0.5px);
+  }
+  50% {
+    transform: translate(1px, 0.5px);
+  }
+  75% {
+    transform: translate(-0.8px, 0.5px);
+  }
+}
+
+@keyframes laly-stage-aura-pulse {
+  0% {
+    opacity: 0.35;
+  }
+  100% {
+    opacity: 0.82;
+  }
+}
+
+/* Linked Success Triumph (Sword Thrust + Stage Flash + Stat Pop + Confetti) */
+@keyframes laly-sword-triumph {
+  0% {
+    transform: translateY(4px) scale(0.92) rotate(0deg);
+  }
+  22% {
+    transform: translateY(-16px) scale(1.26) rotate(-14deg);
+  }
+  48% {
+    transform: translateY(-14px) scale(1.22) rotate(-10deg);
+  }
+  78% {
+    transform: translateY(-3px) scale(1.06) rotate(3deg);
+  }
+  100% {
+    transform: translateY(0px) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes laly-stage-success-sweep {
+  0% {
+    opacity: 0;
+    transform: translateX(-85%) skewX(-20deg);
+  }
+  28% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(135%) skewX(-20deg);
+  }
+}
+
+@keyframes laly-stat-pop {
+  0% {
+    transform: scale(1);
+  }
+  38% {
+    transform: scale(1.26);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* Linked Violent Shatter (Sword Splits + Stage Flash + Debris Rain) */
+@keyframes laly-sword-break-top {
+  0% {
+    opacity: 1;
+    transform: translate(0px, 0px) rotate(0deg) scale(1);
+  }
+  28% {
+    opacity: 1;
+    transform: translate(6px, -6px) rotate(10deg) scale(1.03);
+  }
+  100% {
+    opacity: 0.22;
+    transform: translate(14px, -14px) rotate(26deg) scale(0.86);
+  }
+}
+
+@keyframes laly-sword-break-bottom {
+  0% {
+    opacity: 1;
+    transform: translate(0px, 0px) rotate(0deg) scale(1);
+  }
+  28% {
+    opacity: 1;
+    transform: translate(-5px, 7px) rotate(-10deg) scale(1);
+  }
+  100% {
+    opacity: 0.28;
+    transform: translate(-11px, 15px) rotate(-22deg) scale(0.9);
+  }
+}
+
+@keyframes laly-stage-shatter-flash {
+  0% {
+    opacity: 0.36;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes laly-stage-debris-rain {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1) rotate(0deg);
+  }
+  22% {
+    opacity: 1;
+    transform: translate(calc(-50% + var(--dx, 0px) * 0.45), calc(-50% - 16px))
+      scale(1.1) rotate(calc(var(--dr, 120deg) * 0.35));
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% + var(--dy, 95px)))
+      scale(0.6) rotate(var(--dr, 180deg));
+  }
+}
+
+/* Tab Stash group creation / append luminous edge-sweep highlight */
+@keyframes laly-stash-card-enter {
+  0% {
+    opacity: 0.72;
+    transform: translateY(-6px);
+    box-shadow: 0 0 0 2px var(--accent), 0 8px 20px -6px rgba(40, 90, 64, 0.35);
+  }
+  45% {
+    opacity: 1;
+    transform: translateY(0);
+    box-shadow: 0 0 0 2px var(--accent), 0 4px 14px -4px rgba(40, 90, 64, 0.25);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@keyframes laly-stash-edge-sweep {
+  0% {
+    opacity: 0.95;
+    transform: translateX(-100%);
+  }
+  70% {
+    opacity: 0.95;
+    transform: translateX(100%);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(120%);
+  }
+}
+
+.laly-stash-card-flash {
+  animation: laly-stash-card-enter 1.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.laly-stash-card-flash::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2.5px;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, var(--accent) 50%, transparent 100%);
+  animation: laly-stash-edge-sweep 1.2s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .laly-stash-card-flash,
+  .laly-stash-card-flash::after {
+    animation: none;
+  }
+}

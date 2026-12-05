@@ -114,8 +114,11 @@ export interface PetNotifyPayload {
   title: string;
   body?: string;
   fileType?: PetFileType;
+  jumpStyle?: JumpStyle;
   triggerHaul?: boolean;
   durationMs?: number;
+  targetTab?: string;
+  notifIds?: string[];
 }
 
 export interface PetPrefs {

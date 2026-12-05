@@ -46,6 +46,7 @@ import {
   isFreshClickHaul,
   isGroundComboEligible,
   LADDER_WIDTH,
+  MAX_PET_TASK_QUEUE,
   pickDropAction,
   pickJumpStyle,
   resolveCryInterruptCleanup,
@@ -54,6 +55,7 @@ import {
   resolveInterruptedTaskResumeState,
   selectIdleAction,
   shouldClearDropVisualsOnStartledExit,
+  shouldEnqueueNotifyHaul,
   toLocalEyeOffset,
 } from '../src/features/pet-mover/usePetPhysics';
 import { storageRemove, storageSet } from '../src/lib/cache';
@@ -679,5 +681,55 @@ describe('Slime Pet Mover (src/features/pet-mover)', () => {
         (globalThis as { chrome?: unknown }).chrome = prevChrome;
       }
     }
+  });
+
+  it('bounds queued pet tasks and prevents notify alerts from stacking endless haul trips', () => {
+    expect(MAX_PET_TASK_QUEUE).toBe(2);
+    expect(shouldEnqueueNotifyHaul(false, 0, true)).toBe(true);
+    expect(shouldEnqueueNotifyHaul(false, 0, undefined)).toBe(true);
+    expect(shouldEnqueueNotifyHaul(true, 0, true)).toBe(false);
+    expect(shouldEnqueueNotifyHaul(false, 1, true)).toBe(false);
+    expect(shouldEnqueueNotifyHaul(false, 0, false)).toBe(false);
+  });
+
+  it('filters pet context menu channel shortcuts strictly by enabledTabs', async () => {
+    const { getVisiblePetChannelActions } = await import(
+      '../src/features/pet-mover/PetContextMenu'
+    );
+
+    expect(getVisiblePetChannelActions([])).toEqual({
+      actions: [],
+      firstGameTab: undefined,
+    });
+
+    expect(
+      getVisiblePetChannelActions(['deals', 'notes', 'weapon-forge', 'gold-mines'])
+    ).toEqual({
+      actions: ['deals-must-grab', 'notes', 'mini-game'],
+      firstGameTab: 'weapon-forge',
+    });
+
+    expect(
+      getVisiblePetChannelActions([
+        'deals',
+        'tab-stash',
+        'tab-freezer',
+        'notes',
+        'bookmarks',
+        'subscriptions',
+        'wooden-fish',
+      ])
+    ).toEqual({
+      actions: [
+        'deals-must-grab',
+        'tab-stash',
+        'tab-freezer',
+        'notes',
+        'bookmarks',
+        'subscriptions',
+        'mini-game',
+      ],
+      firstGameTab: 'wooden-fish',
+    });
   });
 });

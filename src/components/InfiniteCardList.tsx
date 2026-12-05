@@ -5,6 +5,8 @@ import { RadarCardItem } from './RadarCardItem';
 
 const PAGE_SIZE = 25;
 
+import type { ResetVoteEntry } from '../lib/resetEnhancements';
+
 interface InfiniteCardListProps {
   lang: Lang;
   cards: RadarCard[];
@@ -22,11 +24,15 @@ interface InfiniteCardListProps {
   onAutoStampCard?: (card: RadarCard) => void;
   onToggleTodayStamp?: (card: RadarCard) => void;
   onTogglePermanentBadge?: (card: RadarCard) => void;
+  onQuickRemind?: (card: RadarCard) => void;
+  onQuickReport?: (card: RadarCard) => void;
+  resetVoteMap?: Record<string, ResetVoteEntry>;
+  onResetVote?: (eventId: string, vote: 'yes' | 'no') => void;
   disableClientPaging?: boolean;
   footer?: React.ReactNode;
 }
 
-export const InfiniteCardList: React.FC<InfiniteCardListProps> = ({
+export const InfiniteCardList = React.memo<InfiniteCardListProps>(({
   lang,
   cards,
   emptyText,
@@ -43,6 +49,10 @@ export const InfiniteCardList: React.FC<InfiniteCardListProps> = ({
   onAutoStampCard,
   onToggleTodayStamp,
   onTogglePermanentBadge,
+  onQuickRemind,
+  onQuickReport,
+  resetVoteMap,
+  onResetVote,
   disableClientPaging = false,
   footer,
 }) => {
@@ -108,21 +118,30 @@ export const InfiniteCardList: React.FC<InfiniteCardListProps> = ({
 
   return (
     <div className="p-3 space-y-2.5">
-      {slice.map((card) => (
-        <RadarCardItem
-          key={card.id}
-          lang={lang}
-          card={card}
-          favorited={Boolean(card.favKey && favoritedKeys?.has(card.favKey))}
-          onToggleFavorite={onToggleFavorite}
-          todayClaimedKeys={todayClaimedKeys}
-          claimBadgesMap={claimBadgesMap}
-          navIconByHost={navIconByHost}
-          onAutoStampCard={onAutoStampCard}
-          onToggleTodayStamp={onToggleTodayStamp}
-          onTogglePermanentBadge={onTogglePermanentBadge}
-        />
-      ))}
+      {slice.map((card) => {
+        const resetEventId = card.id.startsWith('reset:')
+          ? card.id.slice('reset:'.length)
+          : '';
+        return (
+          <RadarCardItem
+            key={card.id}
+            lang={lang}
+            card={card}
+            favorited={Boolean(card.favKey && favoritedKeys?.has(card.favKey))}
+            onToggleFavorite={onToggleFavorite}
+            todayClaimedKeys={todayClaimedKeys}
+            claimBadgesMap={claimBadgesMap}
+            navIconByHost={navIconByHost}
+            onAutoStampCard={onAutoStampCard}
+            onToggleTodayStamp={onToggleTodayStamp}
+            onTogglePermanentBadge={onTogglePermanentBadge}
+            onQuickRemind={onQuickRemind}
+            onQuickReport={onQuickReport}
+            resetVoteState={resetEventId && resetVoteMap ? resetVoteMap[resetEventId] : undefined}
+            onResetVote={onResetVote}
+          />
+        );
+      })}
       {hasMore && (
         <div ref={sentinelRef} className="py-3 text-center">
           <button
@@ -143,4 +162,6 @@ export const InfiniteCardList: React.FC<InfiniteCardListProps> = ({
       {footer}
     </div>
   );
-};
+});
+
+InfiniteCardList.displayName = 'InfiniteCardList';

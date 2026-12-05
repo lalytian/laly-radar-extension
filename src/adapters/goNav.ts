@@ -1,255 +1,31 @@
 import { getCached, setCached } from '../lib/cache';
-import { normalizeSiteKey } from '../lib/favorites';
-import { safeUrl } from '../lib/format';
-import type { CardBadge, Lang, RadarCard } from '../types/radar';
+import type { Lang, RadarCard } from '../types/radar';
+import {
+  GO_BOARD_PAGE_SIZE,
+  GO_CACHE_TTL_MS,
+  GO_SEARCH_CACHE_TTL_MS,
+  GO_SEARCH_LIMIT,
+  GoSearchRateLimitError,
+  NAV_CATALOG_V2_URL,
+  buildGoBoardSignature,
+  normalizeGoSiteCard,
+  parseRetryAfterSeconds,
+  type GoBoardPayload,
+  type GoBoardResult,
+  type GoMetaPayload,
+  type GoMetaResult,
+  type GoNavSort,
+  type GoSearchPayload,
+  type GoSearchResult,
+  type GoSiteItem,
+} from './goNav.parsers';
 
-export const GO_BASE_URL = 'https://lalyvip.com/go';
-export const GO_CACHE_TTL_MS = 20 * 60 * 1000; // 20 minutes (within 15-30m spec)
-export const GO_BOARD_PAGE_SIZE = 96;
-export const GO_SEARCH_CACHE_TTL_MS = 60 * 1000; // 60 seconds in-memory cache
-export const GO_SEARCH_LIMIT = 50;
-
-export interface GoGroupMeta {
-  name: string;
-  count: number;
-}
-
-export interface GoCategoryMeta {
-  name: string;
-  count: number;
-  groups?: GoGroupMeta[];
-}
-
-export interface GoBoardMeta {
-  slug: string;
-  name: string;
-  emoji?: string;
-  count: number;
-  has_two_tier?: boolean;
-  categories?: GoCategoryMeta[];
-  groups?: GoGroupMeta[];
-}
-
-export interface GoMetaPayload {
-  boards: GoBoardMeta[];
-  stats?: {
-    active_total?: number;
-    [key: string]: unknown;
-  };
-}
-
-export interface GoMetaResult {
-  boards: GoBoardMeta[];
-  activeTotal: number;
-  fetchedAt: number;
-}
-
-export interface GoSiteItem {
-  id: number;
-  board_slug: string;
-  category_name?: string;
-  group_name?: string;
-  name: string;
-  url: string;
-  url_norm?: string;
-  desc?: string;
-  health_status?: string;
-  pinned?: number | boolean;
-  clicks?: number;
-  icon_url?: string;
-}
-
-export interface GoBoardPayload {
-  slug: string;
-  page: number;
-  limit: number;
-  total: number;
-  has_more: boolean;
-  items: GoSiteItem[];
-}
-
-export interface GoBoardResult {
-  slug: string;
-  category: string;
-  group: string;
-  querySignature: string;
-  page: number;
-  limit: number;
-  total: number;
-  hasMore: boolean;
-  cards: RadarCard[];
-  fetchedAt: number;
-}
-
-export interface GoSearchPayload {
-  q: string;
-  board?: string | null;
-  count: number;
-  items: GoSiteItem[];
-}
-
-export interface GoSearchResult {
-  q: string;
-  board: string;
-  count: number;
-  cards: RadarCard[];
-  fromCache: boolean;
-  fetchedAt: number;
-}
-
-export interface MergedNavSearchResult {
-  goCards: RadarCard[];
-  fuliCards: RadarCard[];
-  allCards: RadarCard[];
-  totalCount: number;
-}
-
-export class GoSearchRateLimitError extends Error {
-  readonly status: number;
-  readonly retryAfterSec: number;
-
-  constructor(status: number, retryAfterSec: number, message?: string) {
-    super(message ?? `全量索引请求限流 (${status})，请 ${retryAfterSec} 秒后重试`);
-    this.name = 'GoSearchRateLimitError';
-    this.status = status;
-    this.retryAfterSec = retryAfterSec;
-  }
-}
-
-function parseRetryAfterSeconds(res: Response, fallbackSec = 2): number {
-  const raw = res.headers?.get?.('Retry-After');
-  if (!raw) return fallbackSec;
-  const num = Number(raw);
-  if (Number.isFinite(num) && num > 0) {
-    return Math.min(60, Math.max(1, Math.ceil(num)));
-  }
-  const dateMs = Date.parse(raw);
-  if (Number.isFinite(dateMs)) {
-    return Math.min(60, Math.max(1, Math.ceil((dateMs - Date.now()) / 1000)));
-  }
-  return fallbackSec;
-}
-
-/**
- * Resolve laly-go icon_url relative to https://lalyvip.com/go so `/assets/icons/...`
- * maps to `https://lalyvip.com/go/assets/icons/...` (never root `/assets/icons/...`).
- */
-export function resolveGoIconUrl(iconUrl?: string): string | undefined {
-  const raw = String(iconUrl ?? '').trim();
-  if (!raw) return undefined;
-  if (/^https?:\/\//i.test(raw)) return raw;
-  if (raw.startsWith('/go/')) return `https://lalyvip.com${raw}`;
-  if (raw.startsWith('/')) return `${GO_BASE_URL}${raw}`;
-  return `${GO_BASE_URL}/${raw}`;
-}
-
-export function normalizeUrlForDedup(url?: string): string {
-  const raw = String(url ?? '').trim().toLowerCase();
-  if (!raw) return '';
-  return raw
-    .replace(/^https?:\/\//, '')
-    .replace(/^www\./, '')
-    .replace(/\/+$/, '');
-}
-
-/**
- * Split query on whitespace and CJK/ASCII boundaries so glued phrases
- * like `付费vpn` match `['付费', 'vpn']` consistently with `付费 vpn`.
- */
-export function tokenizeNavQuery(query: string): string[] {
-  const clean = String(query ?? '').trim().toLowerCase();
-  if (!clean) return [];
-  const spaced = clean
-    .replace(/([\u4e00-\u9fff])([a-z0-9])/gi, '$1 $2')
-    .replace(/([a-z0-9])([\u4e00-\u9fff])/gi, '$1 $2');
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const part of spaced.split(/[\s,，、/|]+/)) {
-    const tok = part.trim();
-    if (tok && !seen.has(tok)) {
-      seen.add(tok);
-      out.push(tok);
-    }
-  }
-  return out;
-}
-
-export function matchesNavTokens(searchText: string, query: string): boolean {
-  const tokens = tokenizeNavQuery(query);
-  if (tokens.length === 0) return true;
-  const hay = searchText.toLowerCase();
-  return tokens.every((tok) => hay.includes(tok));
-}
-
-export function buildGoBoardSignature(
-  slug: string,
-  category = 'all',
-  group = 'all'
-): string {
-  return `${slug}|${category || 'all'}|${group || 'all'}`;
-}
-
-function normalizeGoSiteCard(item: GoSiteItem, lang: Lang): RadarCard {
-  const title = item.name?.trim() || (lang === 'zh' ? '未命名站点' : 'Untitled Site');
-  const desc = item.desc?.trim() || '';
-  const groupLabel = item.group_name?.trim() || item.category_name?.trim() || item.board_slug;
-  const catLabel = item.category_name?.trim() || '';
-
-  const badges: CardBadge[] = [];
-  if (groupLabel) {
-    badges.push({ text: groupLabel, tone: 'accent' });
-  }
-  if (catLabel && catLabel !== groupLabel) {
-    badges.push({ text: catLabel, tone: 'muted' });
-  }
-  if (item.pinned) {
-    badges.push({ text: lang === 'zh' ? '置顶' : 'Pinned', tone: 'warn' });
-  }
-
-  const tags = [item.group_name, item.category_name]
-    .map((s) => String(s ?? '').trim())
-    .filter(Boolean);
-
-  return {
-    id: `go:${item.id}`,
-    title,
-    badges,
-    summary: desc || undefined,
-    metaLine:
-      typeof item.clicks === 'number' && item.clicks > 0
-        ? `${lang === 'zh' ? '热度 ' : 'Clicks '}${item.clicks}`
-        : undefined,
-    url: safeUrl(item.url),
-    iconUrl: resolveGoIconUrl(item.icon_url),
-    pinned: Boolean(item.pinned),
-    clicks: item.clicks ?? 0,
-    categoryName: groupLabel,
-    favKey: normalizeSiteKey(item.url, item.id),
-    filterKeys: {
-      category: item.board_slug,
-      boards: [item.board_slug],
-      kind: 'go',
-      tags,
-    },
-    searchText: [
-      title,
-      desc,
-      item.url,
-      item.url_norm,
-      item.board_slug,
-      item.category_name,
-      item.group_name,
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase(),
-  };
-}
+export * from './goNav.parsers';
 
 export async function fetchGoMeta(
   opts: { forceRefresh?: boolean } = {}
 ): Promise<GoMetaResult> {
-  const cacheKey = 'cache:v1:go:meta';
+  const cacheKey = 'cache:v2:go:meta';
   let payload: GoMetaPayload | null = null;
   let fetchedAt = Date.now();
 
@@ -262,7 +38,7 @@ export async function fetchGoMeta(
   }
 
   if (!payload) {
-    const res = await fetch(`${GO_BASE_URL}/api/meta`, {
+    const res = await fetch(`${NAV_CATALOG_V2_URL}?page=1&page_size=1`, {
       credentials: 'omit',
       signal: AbortSignal.timeout(15000),
       ...(opts.forceRefresh ? { cache: 'no-store' as const } : {}),
@@ -273,11 +49,32 @@ export async function fetchGoMeta(
     if (!res.ok) {
       throw new Error(`全量导航元数据接口返回 ${res.status}`);
     }
-    const raw = (await res.json()) as GoMetaPayload;
-    payload = {
-      boards: Array.isArray(raw.boards) ? raw.boards : [],
-      stats: raw.stats,
+    const raw = (await res.json()) as {
+      boards?: import('./goNav.parsers').GoBoardMeta[];
+      stats?: { active_total?: number };
+      data?: { categories?: Array<{ key: string; label?: string; count: number }> };
+      meta?: {
+        total?: number;
+        facets?: { boards?: Array<{ key: string; label?: string; count: number }> };
+      };
     };
+    const v2Boards = raw.meta?.facets?.boards ?? raw.data?.categories;
+    if (Array.isArray(raw.boards)) {
+      payload = { boards: raw.boards, stats: raw.stats };
+    } else if (Array.isArray(v2Boards)) {
+      payload = {
+        boards: v2Boards
+          .filter((b) => Boolean(b.key) && Number(b.count ?? 0) > 0)
+          .map((b) => ({
+            slug: b.key,
+            name: b.label || b.key,
+            count: Number(b.count ?? 0),
+          })),
+        stats: { active_total: Number(raw.meta?.total ?? 0) || undefined },
+      };
+    } else {
+      payload = { boards: [] };
+    }
     fetchedAt = await setCached(cacheKey, payload);
   }
 
@@ -299,20 +96,22 @@ export async function fetchGoBoard(
   opts: {
     category?: string;
     group?: string;
+    sort?: GoNavSort;
     page?: number;
     limit?: number;
     forceRefresh?: boolean;
     lang?: Lang;
   } = {}
 ): Promise<GoBoardResult> {
-  const cleanSlug = String(slug || '').trim() || 'ai';
+  const cleanSlug = String(slug || '').trim() || 'all';
   const category = opts.category && opts.category !== 'all' ? opts.category.trim() : '';
   const group = opts.group && opts.group !== 'all' ? opts.group.trim() : '';
+  const sort: GoNavSort = opts.sort ?? 'clicks';
   const page = opts.page && opts.page > 0 ? Math.floor(opts.page) : 1;
   const limit = opts.limit && opts.limit > 0 ? Math.floor(opts.limit) : GO_BOARD_PAGE_SIZE;
   const lang: Lang = opts.lang ?? 'zh';
-  const querySignature = buildGoBoardSignature(cleanSlug, category || 'all', group || 'all');
-  const cacheKey = `cache:v1:go:board:${cleanSlug}:${category || '*'}:${group || '*'}`;
+  const querySignature = buildGoBoardSignature(cleanSlug, category || 'all', group || 'all', sort);
+  const cacheKey = `cache:v2:go:board:${cleanSlug}:${category || '*'}:${group || '*'}:${sort}`;
 
   let payload: GoBoardPayload | null = null;
   let fetchedAt = Date.now();
@@ -328,33 +127,53 @@ export async function fetchGoBoard(
   if (!payload) {
     const params = new URLSearchParams({
       page: String(page),
-      limit: String(limit),
+      page_size: String(limit),
+      sort,
     });
+    if (cleanSlug && cleanSlug !== 'all') params.set('cat', cleanSlug);
     if (category) params.set('category', category);
     if (group) params.set('group', group);
 
-    const res = await fetch(
-      `${GO_BASE_URL}/api/boards/${encodeURIComponent(cleanSlug)}?${params.toString()}`,
-      {
-        credentials: 'omit',
-        signal: AbortSignal.timeout(15000),
-        ...(opts.forceRefresh || page > 1 ? { cache: 'no-store' as const } : {}),
-      }
-    );
+    const res = await fetch(`${NAV_CATALOG_V2_URL}?${params.toString()}`, {
+      credentials: 'omit',
+      signal: AbortSignal.timeout(15000),
+      ...(opts.forceRefresh || page > 1 ? { cache: 'no-store' as const } : {}),
+    });
     if (res.status === 429) {
       throw new GoSearchRateLimitError(429, parseRetryAfterSeconds(res));
     }
     if (!res.ok) {
       throw new Error(`全量导航板块接口返回 ${res.status}`);
     }
-    const raw = (await res.json()) as GoBoardPayload;
+    const raw = (await res.json()) as {
+      slug?: string;
+      page?: number;
+      limit?: number;
+      total?: number;
+      has_more?: boolean;
+      items?: GoSiteItem[];
+      data?: { items?: GoSiteItem[] };
+      meta?: { page?: number; page_size?: number; total?: number; total_pages?: number };
+    };
+    const rawItems = Array.isArray(raw.items)
+      ? raw.items
+      : Array.isArray(raw.data?.items)
+        ? raw.data!.items!
+        : [];
+    const curPage = Number(raw.page ?? raw.meta?.page ?? page) || page;
+    const total = Number(raw.total ?? raw.meta?.total ?? rawItems.length) || rawItems.length;
+    const totalPages = Number(raw.meta?.total_pages ?? 1) || 1;
+    const hasMore =
+      typeof raw.has_more === 'boolean' ? raw.has_more : curPage < totalPages;
+
     payload = {
       slug: raw.slug || cleanSlug,
-      page: typeof raw.page === 'number' ? raw.page : page,
-      limit: typeof raw.limit === 'number' ? raw.limit : limit,
-      total: typeof raw.total === 'number' ? raw.total : Array.isArray(raw.items) ? raw.items.length : 0,
-      has_more: Boolean(raw.has_more),
-      items: Array.isArray(raw.items) ? raw.items : [],
+      sort,
+      page: curPage,
+      limit: Number(raw.limit ?? raw.meta?.page_size ?? limit) || limit,
+      total,
+      has_more: hasMore,
+      items: rawItems,
     };
     if (page === 1) {
       fetchedAt = await setCached(cacheKey, payload);
@@ -373,6 +192,7 @@ export async function fetchGoBoard(
     slug: cleanSlug,
     category,
     group,
+    sort,
     querySignature,
     page: payload.page,
     limit: payload.limit,
@@ -391,6 +211,7 @@ export async function fetchMoreGoBoard(
   const next = await fetchGoBoard(current.slug, {
     category: current.category,
     group: current.group,
+    sort: current.sort,
     page: current.page + 1,
     limit: current.limit,
     forceRefresh: true,
@@ -480,11 +301,12 @@ export async function searchGoNav(
   try {
     const params = new URLSearchParams({
       q,
-      limit: String(limit),
+      page: '1',
+      page_size: String(limit),
     });
-    if (board) params.set('board', board);
+    if (board) params.set('cat', board);
 
-    const res = await fetch(`${GO_BASE_URL}/api/search?${params.toString()}`, {
+    const res = await fetch(`${NAV_CATALOG_V2_URL}?${params.toString()}`, {
       credentials: 'omit',
       cache: 'no-store',
       signal: controller.signal,
@@ -498,12 +320,23 @@ export async function searchGoNav(
       throw new Error(`全量导航检索返回 ${res.status}`);
     }
 
-    const raw = (await res.json()) as GoSearchPayload;
-    const items = Array.isArray(raw.items) ? raw.items : [];
+    const raw = (await res.json()) as {
+      q?: string;
+      board?: string;
+      count?: number;
+      items?: GoSiteItem[];
+      data?: { items?: GoSiteItem[] };
+      meta?: { total?: number };
+    };
+    const items = Array.isArray(raw.items)
+      ? raw.items
+      : Array.isArray(raw.data?.items)
+        ? raw.data!.items!
+        : [];
     const payload: GoSearchPayload = {
       q: raw.q || q,
       board: raw.board ?? board,
-      count: typeof raw.count === 'number' ? raw.count : items.length,
+      count: Number(raw.count ?? raw.meta?.total ?? items.length) || items.length,
       items,
     };
     const fetchedAt = Date.now();
@@ -527,79 +360,4 @@ export async function searchGoNav(
     globalThis.clearTimeout(timeoutId);
     opts.signal?.removeEventListener('abort', onExternalAbort);
   }
-}
-
-function withSourceBadge(card: RadarCard, label: string, tone: 'accent' | 'blue'): RadarCard {
-  const existing = card.badges.filter((b) => b.text !== label);
-  return {
-    ...card,
-    badges: [{ text: label, tone }, ...existing],
-  };
-}
-
-/**
- * Merge local Fuli matches and remote /go/api/search hits, deduplicating by
- * normalized URL (strip https?://, www., trailing /) while keeping the Fuli
- * record or whichever entry has the richer description.
- */
-export function mergeNavSearchResults(
-  fuliCards: RadarCard[],
-  goCards: RadarCard[],
-  lang: Lang = 'zh'
-): MergedNavSearchResult {
-  const goLabel = lang === 'zh' ? '全量' : 'Full';
-  const fuliLabel = lang === 'zh' ? '福利' : 'Fuli';
-
-  const fuliByUrl = new Map<string, RadarCard>();
-  const fuliOrder: RadarCard[] = [];
-  for (const card of fuliCards) {
-    const key = normalizeUrlForDedup(card.url) || card.id;
-    if (fuliByUrl.has(key)) continue;
-    const tagged = withSourceBadge(card, fuliLabel, 'accent');
-    fuliByUrl.set(key, tagged);
-    fuliOrder.push(tagged);
-  }
-
-  const seenGoUrls = new Set<string>();
-  const dropFromFuli = new Set<string>();
-  const goResult: RadarCard[] = [];
-
-  for (const card of goCards) {
-    const key = normalizeUrlForDedup(card.url) || card.id;
-    if (seenGoUrls.has(key)) continue;
-    seenGoUrls.add(key);
-
-    const taggedGo = withSourceBadge(card, goLabel, 'blue');
-    const fuliMatch = fuliByUrl.get(key);
-    if (!fuliMatch) {
-      goResult.push(taggedGo);
-      continue;
-    }
-
-    const fuliLen = (fuliMatch.summary ?? '').trim().length;
-    const goLen = (taggedGo.summary ?? '').trim().length;
-
-    // Prefer existing Fuli match unless Fuli has no summary or Go description is clearly fuller
-    if (fuliLen > 0 && goLen < fuliLen + 8) {
-      if (!fuliMatch.iconUrl && taggedGo.iconUrl) {
-        fuliMatch.iconUrl = taggedGo.iconUrl;
-      }
-      continue;
-    }
-
-    dropFromFuli.add(key);
-    goResult.push(taggedGo);
-  }
-
-  const fuliResult = fuliOrder.filter(
-    (card) => !dropFromFuli.has(normalizeUrlForDedup(card.url) || card.id)
-  );
-  const allCards = [...goResult, ...fuliResult];
-
-  return {
-    goCards: goResult,
-    fuliCards: fuliResult,
-    allCards,
-    totalCount: allCards.length,
-  };
 }

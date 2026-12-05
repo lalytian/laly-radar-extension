@@ -432,7 +432,13 @@ export async function fetchAiHotspots(opts: {
     throw new Error(`HTTP ${res.status}`);
   }
 
-  const json = (await res.json()) as RawPluginHotspotsPayload;
+  const rawJson = (await res.json()) as RawPluginHotspotsPayload & {
+    data?: RawPluginHotspotsPayload;
+  };
+  const json: RawPluginHotspotsPayload =
+    rawJson?.data && typeof rawJson.data === 'object' && !Array.isArray(rawJson.data)
+      ? rawJson.data
+      : rawJson;
   const rawItems = Array.isArray(json.items) ? json.items : [];
   const items = rawItems.map((it, idx) => normalizePluginItem(it, idx));
   const headerEtag = res.headers?.get?.('etag')?.trim() || '';
@@ -492,8 +498,14 @@ export async function fetchAiHotspotDetail(
     throw new Error(`HTTP ${res.status}`);
   }
 
-  const payload = (await res.json()) as RawHotspotDetailPayload;
-  const raw = payload.item ?? (payload as unknown as RawHotspotDetailItem);
+  const payload = (await res.json()) as RawHotspotDetailPayload & {
+    data?: RawHotspotDetailPayload & RawHotspotDetailItem;
+  };
+  const container =
+    payload?.data && typeof payload.data === 'object' && !Array.isArray(payload.data)
+      ? payload.data
+      : payload;
+  const raw = container.item ?? (container as unknown as RawHotspotDetailItem);
   const membersRaw = Array.isArray(raw.members)
     ? raw.members
     : Array.isArray(raw.samples)

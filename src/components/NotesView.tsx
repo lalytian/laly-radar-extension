@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, Download, ImagePlus, Info, Plus, Trash2, X } from 'lucide-react';
 import { storageGet, storageSet } from '../lib/cache';
-import { formatRelativeTime } from '../lib/format';
 import { t } from '../lib/i18n';
 import {
   copyImageBlobToClipboard,
@@ -19,11 +17,14 @@ import {
 } from '../lib/notes';
 import { useHorizontalWheel } from '../lib/useHorizontalWheel';
 import type { Lang, NoteImageMeta, NoteItem } from '../types/radar';
+import { NoteEditorPane } from './notes/NoteEditorPane';
+import { NoteImagePreviewModal, NoteSidebarList } from './notes/NoteSidebarList';
 
 const LOCAL_NOTICE_DISMISSED_KEY = 'laly_radar_notes_local_notice_dismissed';
 
 interface NotesViewProps {
   lang: Lang;
+  isActive?: boolean;
 }
 
 function fileExtensionForMime(mimeType: string): string {
@@ -33,7 +34,7 @@ function fileExtensionForMime(mimeType: string): string {
   return 'png';
 }
 
-export const NotesView: React.FC<NotesViewProps> = ({ lang }) => {
+export const NotesView: React.FC<NotesViewProps> = ({ lang, isActive = true }) => {
   const [state, setState] = useState<NotesState | null>(null);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -52,8 +53,16 @@ export const NotesView: React.FC<NotesViewProps> = ({ lang }) => {
   const latestStateRef = useRef<NotesState | null>(null);
   const urlCacheRef = useRef<Map<string, string>>(new Map());
 
-  useHorizontalWheel(tabsRef, true);
-  useHorizontalWheel(imageStripRef, true);
+  useHorizontalWheel(tabsRef, isActive);
+  useHorizontalWheel(imageStripRef, isActive);
+
+  useEffect(() => {
+    if (!isActive && saveTimerRef.current !== null && latestStateRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+      void saveNotesState(latestStateRef.current).finally(() => setSaving(false));
+    }
+  }, [isActive]);
 
   useEffect(() => {
     let active = true;
@@ -429,12 +438,6 @@ export const NotesView: React.FC<NotesViewProps> = ({ lang }) => {
     return <div className="h-full" style={{ background: 'var(--paper)' }} />;
   }
 
-  const charCount = activeNote.content.length;
-  const lineCount = activeNote.content ? activeNote.content.split(/\r?\n/).length : 0;
-  const savedAgo = formatRelativeTime(new Date(activeNote.updatedAt).toISOString(), lang);
-  const hasAnyContent = Boolean(
-    activeNote.content || activeNote.title || activeImages.length > 0
-  );
   const previewMeta = previewImageId
     ? activeImages.find((img) => img.id === previewImageId)
     : undefined;
@@ -462,368 +465,55 @@ export const NotesView: React.FC<NotesViewProps> = ({ lang }) => {
         }}
       />
 
-      {/* 多便签标签栏 */}
-      <div
-        className="shrink-0 flex items-center gap-1 border-b px-2 py-1.5"
-        style={{ background: 'var(--bg)', borderColor: 'var(--line)' }}
-      >
-        <div
-          ref={tabsRef}
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto radar-scroll-x pb-0.5"
-        >
-          {state.notes.map((note) => {
-            const isActive = note.id === activeNote.id;
-            return (
-              <div
-                key={note.id}
-                className="shrink-0 inline-flex items-center rounded-md border text-[11px] transition-colors"
-                style={{
-                  background: isActive ? 'var(--paper)' : 'transparent',
-                  borderColor: isActive ? 'var(--accent)' : 'var(--line)',
-                  color: isActive ? 'var(--accent)' : 'var(--muted)',
-                  fontWeight: isActive ? 650 : 500,
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => handleSelectNote(note.id)}
-                  className="max-w-[116px] truncate px-2 py-0.5 cursor-pointer"
-                >
-                  {deriveNoteTabLabel(note, lang)}
-                </button>
-                {state.notes.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteOrClear(note.id)}
-                    title={t(lang, 'deleteNote')}
-                    aria-label={t(lang, 'deleteNote')}
-                    className="pr-1 opacity-60 hover:opacity-100 cursor-pointer"
-                  >
-                    <X className="h-2.5 w-2.5" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
+      <NoteSidebarList
+        lang={lang}
+        notes={state.notes}
+        activeNoteId={activeNote.id}
+        tabsRef={tabsRef}
+        noticeDismissed={noticeDismissed}
+        onSelectNote={handleSelectNote}
+        onDeleteOrClear={handleDeleteOrClear}
+        onAddNote={handleAddNote}
+        onDismissNotice={() => {
+          setNoticeDismissed(true);
+          void storageSet(LOCAL_NOTICE_DISMISSED_KEY, true);
+        }}
+      />
 
-        <button
-          type="button"
-          onClick={handleAddNote}
-          title={t(lang, 'newNote')}
-          aria-label={t(lang, 'newNote')}
-          className="shrink-0 inline-flex h-6 items-center gap-0.5 rounded-md border px-1.5 text-[11px] font-semibold cursor-pointer"
-          style={{
-            background: '#285a40',
-            borderColor: '#285a40',
-            color: '#fffefa',
-          }}
-        >
-          <Plus className="h-3 w-3" />
-          <span>{t(lang, 'newNote')}</span>
-        </button>
-      </div>
+      <NoteEditorPane
+        lang={lang}
+        activeNote={activeNote}
+        notesCount={state.notes.length}
+        activeImages={activeImages}
+        imageUrls={imageUrls}
+        saving={saving}
+        copied={copied}
+        draggingImage={draggingImage}
+        imageError={imageError}
+        textareaRef={textareaRef}
+        imageStripRef={imageStripRef}
+        onUpdateNote={updateActiveNote}
+        onFlushSave={() => latestStateRef.current && flushSave(latestStateRef.current)}
+        onBodyKeyDown={handleBodyKeyDown}
+        onPickImages={() => fileInputRef.current?.click()}
+        onCopyNote={() => void handleCopy()}
+        onExportNote={handleExport}
+        onDeleteOrClear={() => handleDeleteOrClear(activeNote.id)}
+        onClearImageError={() => setImageError(null)}
+        onPreviewImage={(id) => setPreviewImageId(id)}
+        onRemoveImage={handleRemoveImage}
+      />
 
-      {/* 仅本地存储提示横幅 */}
-      {!noticeDismissed && (
-        <div
-          className="shrink-0 flex items-start justify-between gap-2 border-b px-3 py-1.5 text-[11px] leading-snug"
-          style={{
-            background: 'var(--warn-bg)',
-            borderColor: 'var(--line)',
-            color: 'var(--warn-fg)',
-          }}
-        >
-          <div className="flex items-start gap-1.5 min-w-0">
-            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>{t(lang, 'noteLocalOnlyNotice')}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setNoticeDismissed(true);
-              void storageSet(LOCAL_NOTICE_DISMISSED_KEY, true);
-            }}
-            title={t(lang, 'collapse')}
-            aria-label={t(lang, 'collapse')}
-            className="mt-0.5 shrink-0 opacity-75 hover:opacity-100 cursor-pointer"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* 标题与快捷工具栏 */}
-      <div
-        className="shrink-0 flex items-center justify-between gap-2 border-b px-3 py-1.5"
-        style={{ background: 'var(--paper)', borderColor: 'var(--line)' }}
-      >
-        <input
-          type="text"
-          value={activeNote.title}
-          onChange={(e) => updateActiveNote({ title: e.target.value })}
-          onBlur={() => latestStateRef.current && flushSave(latestStateRef.current)}
-          placeholder={t(lang, 'noteTitlePlaceholder')}
-          className="min-w-0 flex-1 border-0 bg-transparent text-[13px] font-semibold outline-none"
-          style={{ color: 'var(--ink)' }}
-        />
-
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            title={t(lang, 'addImageTitle')}
-            aria-label={t(lang, 'addImageTitle')}
-            className="inline-flex h-6 items-center gap-1 rounded border px-1.5 text-[10.5px] cursor-pointer hover:border-[var(--accent)]"
-            style={{
-              background: 'var(--bg)',
-              borderColor: 'var(--line)',
-              color: 'var(--muted)',
-            }}
-          >
-            <ImagePlus className="h-3 w-3" />
-            <span>{t(lang, 'addImage')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleCopy()}
-            disabled={!activeNote.content && !activeNote.title}
-            title={copied ? t(lang, 'copiedNote') : t(lang, 'copyNote')}
-            className="inline-flex h-6 items-center gap-1 rounded border px-1.5 text-[10.5px] cursor-pointer disabled:opacity-40"
-            style={{
-              background: 'var(--bg)',
-              borderColor: 'var(--line)',
-              color: copied ? 'var(--accent)' : 'var(--muted)',
-            }}
-          >
-            {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-            <span>{copied ? t(lang, 'copiedNote') : t(lang, 'copyNote')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleExport}
-            disabled={!activeNote.content && !activeNote.title}
-            title={t(lang, 'exportNote')}
-            className="inline-flex h-6 w-6 items-center justify-center rounded border cursor-pointer disabled:opacity-40"
-            style={{
-              background: 'var(--bg)',
-              borderColor: 'var(--line)',
-              color: 'var(--muted)',
-            }}
-          >
-            <Download className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => handleDeleteOrClear(activeNote.id)}
-            disabled={state.notes.length <= 1 && !hasAnyContent}
-            title={state.notes.length > 1 ? t(lang, 'deleteNote') : t(lang, 'clearNote')}
-            aria-label={state.notes.length > 1 ? t(lang, 'deleteNote') : t(lang, 'clearNote')}
-            className="inline-flex h-6 w-6 items-center justify-center rounded border cursor-pointer disabled:opacity-40"
-            style={{
-              background: 'var(--bg)',
-              borderColor: 'var(--line)',
-              color: 'var(--muted)',
-            }}
-          >
-            <Trash2 className="h-3 w-3" />
-          </button>
-        </div>
-      </div>
-
-      {/* 自由空白书写画布 */}
-      <div className="flex-1 min-h-0 flex">
-        <textarea
-          ref={textareaRef}
-          value={activeNote.content}
-          onChange={(e) => updateActiveNote({ content: e.target.value })}
-          onBlur={() => latestStateRef.current && flushSave(latestStateRef.current)}
-          onKeyDown={handleBodyKeyDown}
-          placeholder={t(lang, 'noteBodyPlaceholder')}
-          spellCheck={false}
-          className="h-full w-full resize-none border-0 bg-transparent px-3 py-2.5 text-[13px] leading-relaxed outline-none radar-scroll"
-          style={{ color: 'var(--ink)' }}
-        />
-      </div>
-
-      {imageError && (
-        <div
-          className="shrink-0 flex items-center justify-between border-t px-3 py-1 text-[11px]"
-          style={{
-            background: 'var(--danger-bg)',
-            borderColor: 'var(--line)',
-            color: 'var(--danger-fg)',
-          }}
-        >
-          <span>{imageError}</span>
-          <button
-            type="button"
-            onClick={() => setImageError(null)}
-            className="cursor-pointer opacity-80 hover:opacity-100"
-          >
-            <X className="h-3 w-3" />
-          </button>
-        </div>
-      )}
-
-      {/* 紧凑图片附件缩略图条（仅当有贴图时出现，空便签保持纯白） */}
-      {activeImages.length > 0 && (
-        <div
-          ref={imageStripRef}
-          className="shrink-0 flex items-center gap-2 border-t px-3 py-2 overflow-x-auto radar-scroll-x"
-          style={{ background: 'var(--bg)', borderColor: 'var(--line)' }}
-        >
-          {activeImages.map((img) => {
-            const url = imageUrls[img.id];
-            return (
-              <div
-                key={img.id}
-                className="group relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border"
-                style={{ borderColor: 'var(--line)', background: 'var(--paper)' }}
-              >
-                {url ? (
-                  <button
-                    type="button"
-                    onClick={() => setPreviewImageId(img.id)}
-                    title={t(lang, 'previewImage')}
-                    aria-label={t(lang, 'previewImage')}
-                    className="h-full w-full cursor-pointer block"
-                  >
-                    <img
-                      src={url}
-                      alt=""
-                      className="h-full w-full object-cover transition-transform group-hover:scale-105"
-                    />
-                  </button>
-                ) : (
-                  <div className="h-full w-full animate-pulse" style={{ background: 'var(--soft)' }} />
-                )}
-                <button
-                  type="button"
-                  onClick={() => handleRemoveImage(img.id)}
-                  title={t(lang, 'deleteImage')}
-                  aria-label={t(lang, 'deleteImage')}
-                  className="absolute top-0.5 right-0.5 hidden group-hover:inline-flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white cursor-pointer"
-                >
-                  <X className="h-2.5 w-2.5" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* 底部极简状态栏 */}
-      <div
-        className="shrink-0 flex items-center justify-between border-t px-3 py-1 text-[10.5px] tabular-nums"
-        style={{ background: 'var(--bg)', borderColor: 'var(--line)', color: 'var(--muted)' }}
-      >
-        <span>
-          {charCount} {t(lang, 'noteCharsUnit')} · {lineCount} {t(lang, 'noteLinesUnit')}
-          {activeImages.length > 0 && ` · ${activeImages.length} ${t(lang, 'noteImagesUnit')}`}
-        </span>
-        <div className="flex items-center gap-2">
-          <span
-            title={t(lang, 'noteLocalOnlyNotice')}
-            className="inline-flex items-center gap-0.5 rounded px-1 py-0.25 text-[10px]"
-            style={{ background: 'var(--soft)', color: 'var(--accent)' }}
-          >
-            <Info className="h-2.5 w-2.5" />
-            {t(lang, 'noteLocalOnlyBadge')}
-          </span>
-          <span>
-            {saving
-              ? t(lang, 'noteSaving')
-              : `${t(lang, 'noteSaved')}${savedAgo ? ` · ${savedAgo}` : ''}`}
-          </span>
-        </div>
-      </div>
-
-      {/* 拖拽图片蒙层 */}
-      {draggingImage && (
-        <div
-          className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-xl border-2 border-dashed text-[12.5px] font-semibold"
-          style={{
-            background: 'color-mix(in srgb, var(--paper) 88%, transparent)',
-            borderColor: 'var(--accent)',
-            color: 'var(--accent)',
-          }}
-        >
-          {t(lang, 'dropImageHint')}
-        </div>
-      )}
-
-      {/* 图片大图预览弹层 */}
-      {previewImageId && previewMeta && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setPreviewImageId(null)}
-          className="fixed inset-0 z-50 flex flex-col justify-between bg-black/80 p-3"
-        >
-          <div
-            className="flex items-center justify-between text-[11px] text-white/85"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <span className="tabular-nums">
-              {previewMeta.width > 0 ? `${previewMeta.width}×${previewMeta.height} · ` : ''}
-              {Math.max(1, Math.round(previewMeta.size / 1024))} KB
-            </span>
-            <button
-              type="button"
-              onClick={() => setPreviewImageId(null)}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
-              aria-label={t(lang, 'collapse')}
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div
-            className="flex flex-1 min-h-0 items-center justify-center py-2"
-            onClick={() => setPreviewImageId(null)}
-          >
-            {previewUrl && (
-              <img
-                src={previewUrl}
-                alt=""
-                onClick={(e) => e.stopPropagation()}
-                className="max-h-[72vh] max-w-full rounded-lg object-contain shadow-lg"
-              />
-            )}
-          </div>
-
-          <div
-            className="flex items-center justify-center gap-2"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={() => void handleCopyImage(previewMeta.id)}
-              className="inline-flex items-center gap-1 rounded-md bg-white/15 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-white/25 cursor-pointer"
-            >
-              {copiedImage ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              <span>{copiedImage ? t(lang, 'copiedImage') : t(lang, 'copyImage')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleDownloadImage(previewMeta)}
-              className="inline-flex items-center gap-1 rounded-md bg-white/15 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-white/25 cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>{t(lang, 'downloadImage')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleRemoveImage(previewMeta.id)}
-              className="inline-flex items-center gap-1 rounded-md bg-red-600/80 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-red-600 cursor-pointer"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>{t(lang, 'deleteImage')}</span>
-            </button>
-          </div>
-        </div>
-      )}
+      <NoteImagePreviewModal
+        lang={lang}
+        previewMeta={previewMeta}
+        previewUrl={previewUrl}
+        copiedImage={copiedImage}
+        onClose={() => setPreviewImageId(null)}
+        onCopyImage={(id) => void handleCopyImage(id)}
+        onDownloadImage={(img) => void handleDownloadImage(img)}
+        onRemoveImage={handleRemoveImage}
+      />
     </div>
   );
 };

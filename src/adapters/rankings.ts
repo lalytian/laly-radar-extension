@@ -68,7 +68,33 @@ interface RawModelsCard {
   }>;
 }
 
+interface RawValueRankingItem {
+  id?: string | number;
+  rank?: number;
+  name?: string;
+  model_name?: string;
+  title?: string;
+  provider?: string;
+  nav_board?: string;
+  nav_group?: string;
+  category?: string;
+  value_cny?: number;
+  v_score?: number;
+  score?: number | string;
+  url?: string;
+  summary?: string;
+  updated_at?: string;
+}
+
 interface RawRecommendations {
+  ok?: boolean;
+  data?: {
+    items?: RawValueRankingItem[];
+    cards?: {
+      models?: RawModelsCard;
+    };
+  };
+  items?: RawValueRankingItem[];
   meta?: {
     generated_date?: string;
   };
@@ -84,8 +110,8 @@ export interface RankingsResult {
   fetchedAt: number;
 }
 
-const RECOMMENDATIONS_URL = 'https://lalyvip.com/recommendations.json';
-const RANKINGS_CACHE_KEY = 'cache:v1:rankings:recs';
+export const RANKINGS_VALUE_API = 'https://lalyvip.com/deal/api/rankings/value';
+const RANKINGS_CACHE_KEY = 'cache:v2:rankings:value';
 
 export const CURATED_THIRD_PARTY_BOARDS: ExternalLeaderboardItem[] = [
   {
@@ -194,14 +220,51 @@ function normalizeModelsCard(raw?: RawModelsCard): ThirdPartyModelsCard | null {
   };
 }
 
+function valueItemsToModelsCard(
+  items: RawValueRankingItem[],
+  generatedDate: string
+): ThirdPartyModelsCard {
+  const mappedItems = items.map((it, idx) => {
+    const label = [it.model_name || it.name, it.title]
+      .map((s) => String(s ?? '').trim())
+      .filter(Boolean)
+      .filter((v, i, arr) => arr.indexOf(v) === i)
+      .join(' · ');
+    const score =
+      typeof it.value_cny === 'number' && it.value_cny > 0
+        ? `¥${it.value_cny}`
+        : it.v_score ?? it.score ?? '—';
+    return {
+      rank: typeof it.rank === 'number' ? it.rank : idx + 1,
+      name: label || `#${idx + 1}`,
+      creator: String(it.provider || it.nav_group || it.nav_board || it.category || '').trim() || undefined,
+      score,
+      url: safeUrl(it.url) || undefined,
+    };
+  });
+  return {
+    key: 'value',
+    mode: 'table',
+    subtitle: '综合价值榜 · Value Rankings',
+    ctaLabel: '查看榜单 ↗',
+    updatedAt: generatedDate || undefined,
+    links: {
+      trends: 'https://lalyvip.com/rankings/',
+    },
+    items: mappedItems,
+  };
+}
+
 export async function fetchRankings(
-  opts: { forceRefresh?: boolean } = {}
+  opts: { forceRefresh?: boolean; category?: string } = {}
 ): Promise<RankingsResult> {
+  const cat = opts.category && opts.category !== 'all' ? opts.category.trim() : '';
+  const cacheKey = cat ? `${RANKINGS_CACHE_KEY}:${cat}` : RANKINGS_CACHE_KEY;
   let raw: RawRecommendations | null = null;
   let fetchedAt = Date.now();
 
   if (!opts.forceRefresh) {
-    const cached = await getCached<RawRecommendations>(RANKINGS_CACHE_KEY, RANKINGS_CACHE_TTL_MS);
+    const cached = await getCached<RawRecommendations>(cacheKey, RANKINGS_CACHE_TTL_MS);
     if (cached && !cached.expired) {
       raw = cached.data;
       fetchedAt = cached.fetchedAt;
@@ -209,7 +272,8 @@ export async function fetchRankings(
   }
 
   if (!raw) {
-    const res = await fetch(RECOMMENDATIONS_URL, {
+    const url = cat ? `${RANKINGS_VALUE_API}?cat=${encodeURIComponent(cat)}` : RANKINGS_VALUE_API;
+    const res = await fetch(url, {
       signal: AbortSignal.timeout(12000),
       ...(opts.forceRefresh ? { cache: 'no-store' as const } : {}),
     });
@@ -217,12 +281,26 @@ export async function fetchRankings(
       throw new Error(`排行榜接口返回 ${res.status}`);
     }
     raw = (await res.json()) as RawRecommendations;
-    fetchedAt = await setCached(RANKINGS_CACHE_KEY, raw);
+    fetchedAt = await setCached(cacheKey, raw);
   }
 
+  const container =
+    raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data) ? raw.data : raw;
+  const rawModels = container.cards?.models ?? raw.cards?.models;
+  const rawValueItems = Array.isArray(container.items) ? container.items : [];
+  const generatedDate = String(
+    raw.meta?.generated_date || rawValueItems[0]?.updated_at?.slice(0, 10) || ''
+  );
+
+  const modelsCard = rawModels
+    ? normalizeModelsCard(rawModels)
+    : rawValueItems.length > 0
+      ? valueItemsToModelsCard(rawValueItems, generatedDate)
+      : null;
+
   return {
-    generatedDate: String(raw.meta?.generated_date || ''),
-    modelsCard: normalizeModelsCard(raw.cards?.models),
+    generatedDate,
+    modelsCard,
     externalBoards: CURATED_THIRD_PARTY_BOARDS,
     fetchedAt,
   };
@@ -231,18 +309,25 @@ export async function fetchRankings(
 export function rankingsToSearchCards(res: RankingsResult, lang: Lang): RadarCard[] {
   const cards: RadarCard[] = [];
   if (res.modelsCard) {
+    const isValue = res.modelsCard.key === 'value';
     cards.push({
-      id: `rank:ext:aa`,
-      title: lang === 'zh' ? 'Artificial Analysis · 智能指数' : 'Artificial Analysis · Intelligence Index',
-      vendor: 'Artificial Analysis',
+      id: `rank:ext:${res.modelsCard.key || 'aa'}`,
+      title: isValue
+        ? lang === 'zh'
+          ? 'Laly 综合价值榜'
+          : 'Laly Value Rankings'
+        : lang === 'zh'
+          ? 'Artificial Analysis · 智能指数'
+          : 'Artificial Analysis · Intelligence Index',
+      vendor: isValue ? 'Laly Portal' : 'Artificial Analysis',
       badges: [
-        { text: lang === 'zh' ? '综合智能' : 'General', tone: 'accent' },
-        { text: lang === 'zh' ? '第三方榜' : '3rd-Party', tone: 'muted' },
+        { text: lang === 'zh' ? '综合榜单' : 'General', tone: 'accent' },
+        { text: lang === 'zh' ? (isValue ? '价值排行' : '第三方榜') : isValue ? 'Value Rank' : '3rd-Party', tone: 'muted' },
       ],
       summary: res.modelsCard.subtitle || res.modelsCard.note,
       url: res.modelsCard.links.trends || res.modelsCard.links.models,
       filterKeys: { kind: 'general' },
-      searchText: `artificial analysis ${res.modelsCard.subtitle ?? ''} ${res.modelsCard.attribution ?? ''}`.toLowerCase(),
+      searchText: `${isValue ? 'value rankings 综合价值榜' : 'artificial analysis'} ${res.modelsCard.subtitle ?? ''} ${res.modelsCard.attribution ?? ''}`.toLowerCase(),
     });
   }
 

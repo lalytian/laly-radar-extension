@@ -17,11 +17,16 @@ export interface WoodenFishState {
 }
 
 export type ForgeWeaponId =
+  | 'wooden-sword'
   | 'starfall'
   | 'shadowless'
   | 'apophis'
   | 'cyberblade'
   | 'frostmourne';
+
+export type PaidForgeWeaponId = Exclude<ForgeWeaponId, 'wooden-sword'>;
+export type ProtectionTicketTier = 'basic' | 'intermediate' | 'advanced';
+export type GameMallSubTab = 'exchange' | 'woodfish' | 'forge';
 
 export interface ForgeWeaponMeta {
   id: ForgeWeaponId;
@@ -29,6 +34,21 @@ export interface ForgeWeaponMeta {
   subtitles: { zh: string; en: string };
   baseAttack: number;
   accentHex: string;
+  tier: 0 | 1 | 2 | 3 | 4 | 5;
+  blankPrice: number;
+  sellMultiplier: number;
+  minSellLevel: number;
+  ticketTier: ProtectionTicketTier;
+}
+
+export interface GameWalletState {
+  points: number;
+  woodfishLevel: number;
+  malletLevel: number;
+  unconvertedMerit: number;
+  weaponBlanks: Record<PaidForgeWeaponId, number>;
+  tickets: Record<ProtectionTicketTier, number>;
+  dailyBasicClaimDate: string;
 }
 
 export type ForgeFailPenalty = 'none' | 'downgrade' | 'shatter';

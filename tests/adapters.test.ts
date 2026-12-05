@@ -7,6 +7,8 @@ import {
   DEALS_DEFAULT_MIN_SCORE,
   fetchDeals,
   fetchMoreDeals,
+  fetchRadarCounts,
+  matchesDealFilter,
   resetDealsBackoffForTest,
   sortDealCards,
 } from '../src/adapters/deals';
@@ -41,9 +43,15 @@ import {
   pollSubmissionStatus,
   sortTrendingRepos,
   submitRepoForPublicTracking,
+  TRENDING_PROJECTS_API,
   TRENDING_SUBMISSIONS_API,
 } from '../src/adapters/githubTrending';
-import { fetchBlogPosts, sortBlogCards } from '../src/adapters/blog';
+import {
+  DEAL_BLOG_FEED_API,
+  HALO_POSTS_API,
+  fetchBlogPosts,
+  sortBlogCards,
+} from '../src/adapters/blog';
 import { fetchResetRadar } from '../src/adapters/resetRadar';
 import { fetchRankings } from '../src/adapters/rankings';
 import {
@@ -60,12 +68,18 @@ import {
 } from '../src/lib/cache';
 import {
   ACCOUNT_FAVORITES_BASE,
+  addFavoriteFolder,
+  buildFavoriteCreatePayload,
+  computeFavoriteQuota,
+  FAVORITE_FOLDERS_STORAGE_KEY,
   FAVORITES_STORAGE_KEY,
+  loadFavoriteFolders,
   mergeNavSiteIdsIntoFavorites,
   normalizeRepoKey,
   normalizeSiteKey,
   syncFavoritesWithAccount,
   toggleFavoriteItem,
+  updateFavoriteFolder,
 } from '../src/lib/favorites';
 import {
   ACCOUNT_CLAIMS_BASE,
@@ -140,6 +154,7 @@ import {
 } from '../src/lib/updateCheck';
 
 const ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
+const runLiveTests = process.env.RUN_LIVE_TESTS === '1' || process.env.CI !== 'true';
 
 function walkFiles(dir: string, ext: string): string[] {
   const out: string[] = [];
@@ -157,7 +172,15 @@ describe('MV3 manifest, icons & static safety (A1, A4, D4, D5)', () => {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
     expect(manifest.manifest_version).toBe(3);
-    expect(manifest.permissions).toEqual(['sidePanel', 'storage', 'alarms', 'identity']);
+    expect(manifest.permissions).toEqual([
+      'sidePanel',
+      'storage',
+      'alarms',
+      'identity',
+      'activeTab',
+      'scripting',
+      'contextMenus',
+    ]);
     expect(manifest.host_permissions).toEqual([
       'https://lalyvip.com/*',
       'https://halo.lalyvip.com/*',
@@ -207,6 +230,27 @@ describe('MV3 manifest, icons & static safety (A1, A4, D4, D5)', () => {
           expect(content).toContain('https://lalyvip.com/account/api/favorites');
         } else if (/claims\.ts$/.test(file)) {
           expect(content).toContain('https://lalyvip.com/account/api/claims');
+        } else if (/notifications\.ts$/.test(file)) {
+          expect(content).toContain('https://lalyvip.com/account/api/notifications');
+        } else if (/reminders\.ts$/.test(file)) {
+          expect(content).toContain('https://lalyvip.com/account/api/reminders');
+        } else if (/tickets\.ts$/.test(file)) {
+          expect(content).toContain('https://lalyvip.com/deal/api/tickets');
+        } else if (/aiNews\.ts$/.test(file)) {
+          expect(content).toContain('follows');
+        } else if (/resetEnhancements\.ts$/.test(file)) {
+          expect(content).toContain('follows');
+          expect(content).toContain('https://lalyvip.com/deal/api/resets/events');
+        } else if (/subscriptions\.ts$/.test(file)) {
+          expect(content).toContain('https://lalyvip.com/account/api/subscriptions');
+        } else if (/follows\.ts$/.test(file)) {
+          expect(content).toContain('https://lalyvip.com/account/api/me/follows');
+        } else if (/browserSnapshot\.ts$/.test(file)) {
+          expect(content).toContain('https://lalyvip.com/account/api/me/telegram/bind');
+        } else if (/translateApi\.ts$/.test(file)) {
+          expect(content).toContain('https://lalyvip.com/deal/api/translate');
+        } else if (/shortlinkClient\.ts$/.test(file)) {
+          expect(content).toContain('https://lalyvip.com/deal/api/shortlink');
         } else {
           throw new Error(`Unexpected POST request in ${file}`);
         }
@@ -237,7 +281,7 @@ describe('Search engines & GitHub federated search (C1, C4, C5)', () => {
     );
   });
 
-  it('runs live federated GitHub search for Chinese query "游戏"', async () => {
+  it.skipIf(!runLiveTests)('runs live federated GitHub search for Chinese query "游戏"', async () => {
     const res = await searchGithubFederated('游戏', { limit: 10, full: true });
     expect(res.items.length).toBeGreaterThan(0);
     expect(res.total).toBeGreaterThan(0);
@@ -562,7 +606,7 @@ describe('OAuth PKCE & Google/GitHub auth client', () => {
 });
 
 describe('Six live source adapters', () => {
-  it('deals adapter fetches independent clues and must_grab feeds and sorts newest first (B1-1~B1-5)', async () => {
+  it.skipIf(!runLiveTests)('deals adapter fetches independent clues and must_grab feeds and sorts newest first (B1-1~B1-5)', async () => {
     const [cluesZh, cluesEn, mustGrab] = await Promise.all([
       fetchDeals('clues', { forceRefresh: true, lang: 'zh' }),
       fetchDeals('clues', { forceRefresh: false, lang: 'en' }),
@@ -587,8 +631,9 @@ describe('Six live source adapters', () => {
     const firstTs = Date.parse(sortedByNewest[0].createdAt || '');
     const lastTs = Date.parse(sortedByNewest[sortedByNewest.length - 1].createdAt || '');
     expect(firstTs).toBeGreaterThanOrEqual(lastTs);
+  }, 20000);
 
-    // Unit test verifying newest beats higher-score older deals, while score mode flips order
+  it('sorts deal cards cleanly across newest, score, expires, and server modes', () => {
     const soonExp = new Date(Date.now() + 2 * 86400_000).toISOString();
     const laterExp = new Date(Date.now() + 5 * 86400_000).toISOString();
     const mockDeals: RadarCard[] = [
@@ -629,9 +674,9 @@ describe('Six live source adapters', () => {
       'deal:clues:1',
       'deal:clues:2',
     ]);
-  }, 20000);
+  });
 
-  it('aiGuide adapter parses cn & global data.js + data.en.js and deduplicates collectBenefits (B2, B3)', async () => {
+  it.skipIf(!runLiveTests)('aiGuide adapter parses cn & global data.js + data.en.js and deduplicates collectBenefits (B2, B3)', async () => {
     const [cn, cnEn, global] = await Promise.all([
       fetchAiGuide('cn', { forceRefresh: true, lang: 'zh' }),
       fetchAiGuide('cn', { forceRefresh: true, lang: 'en' }),
@@ -644,13 +689,17 @@ describe('Six live source adapters', () => {
     expect(cnEn.boards.some((b) => /[A-Za-z]/.test(b.n))).toBe(true);
     expect(global.vendorCount).toBeGreaterThanOrEqual(200);
     expect(global.boards.length).toBe(10);
+    expect(cn.benefits.some((c) => c.filterKeys.rec === true)).toBe(true);
+    expect(global.benefits.some((c) => c.filterKeys.noCard === true)).toBe(true);
+    expect(cn.pricing.some((c) => c.filterKeys.hasFree === true)).toBe(true);
 
     // Keling AI should appear with pricing table (4 tiers) & benefit entries
     const kelingPrice = cn.pricing.find((c) => c.title.includes('可灵'));
     expect(kelingPrice).toBeDefined();
     expect(kelingPrice?.pricingTable?.rows.length).toBe(4);
+  }, 20000);
 
-    // Verify collectBenefits deduplication unit invariant
+  it('deduplicates collectBenefits across free and new-user perks', () => {
     const dedup = collectBenefits([
       {
         id: 1,
@@ -669,26 +718,43 @@ describe('Six live source adapters', () => {
     expect(dedup).toHaveLength(2);
     expect(dedup[0].kind).toBe('free');
     expect(dedup[1].kind).toBe('new');
-  }, 20000);
+  });
 
-  it('cloudProviders adapter parses data.js & data.en.js and splits strictly by country (B4, B5)', async () => {
+  it.skipIf(!runLiveTests)('cloudProviders adapter uses live /deal/api/catalog/vps-cn and cloud-global v2 endpoints (B4, B5)', async () => {
     const [cn, global, globalEn] = await Promise.all([
       fetchCloudProviders('cn', { forceRefresh: true, lang: 'zh' }),
       fetchCloudProviders('global', { forceRefresh: true, lang: 'zh' }),
       fetchCloudProviders('global', { forceRefresh: true, lang: 'en' }),
     ]);
-    expect(cn.totalCount + global.totalCount).toBeGreaterThanOrEqual(500);
-    expect(cn.totalCount).toBeGreaterThan(10);
-    expect(global.totalCount).toBeGreaterThan(400);
-    expect(globalEn.totalCount).toBeGreaterThan(400);
+    expect(cn.totalCount).toBeGreaterThanOrEqual(80);
+    expect(cn.freeKindChips.map((c) => c.key)).toEqual([
+      'newuser',
+      'olduser',
+      'superbenefit',
+      'freeride',
+      'free',
+    ]);
+    expect(cn.cards.some((c) => c.filterKeys.renewSame === true)).toBe(true);
+    expect(cn.cards.some((c) => c.filterKeys.oldUserOk === true)).toBe(true);
+
+    expect(global.totalCount).toBeGreaterThanOrEqual(500);
+    expect(globalEn.totalCount).toBeGreaterThanOrEqual(500);
     expect(globalEn.cards.some((c) => /[A-Za-z]{6,}/.test(c.warningText || ''))).toBe(true);
+    expect((global.typeChips ?? []).length).toBeGreaterThanOrEqual(5);
+    expect((global.gateChips ?? []).some((g) => g.key === 'L0')).toBe(true);
+    expect((global.kindTotals?.forever ?? 0)).toBeGreaterThan(100);
+    expect((global.kindTotals?.trial ?? 0)).toBeGreaterThan(50);
+    expect(global.cards.some((c) => c.filterKeys.zeroTrap === true)).toBe(true);
+    expect(global.cards.some((c) => c.filterKeys.cnAccess === true)).toBe(true);
+    expect(global.cards.some((c) => c.filterKeys.noKeepalive === true)).toBe(true);
+    expect(global.cards.some((c) => c.filterKeys.commercial === true)).toBe(true);
 
     const paidCard = global.cards.find((c) => c.filterKeys.kind === 'paid');
     expect(paidCard).toBeDefined();
     expect(paidCard?.badges.some((b) => b.text.includes('对照'))).toBe(true);
   }, 20000);
 
-  it('navBootstrap adapter loads 6 categories, deduplicated ACE Studio, and bilingual zh/en (B6)', async () => {
+  it('formats fuli descriptions and translates tags cleanly in zh/en', () => {
     expect(formatFuliDescription('trial_credit | official_verified | ¥0.00 (unvalued)', 'zh')).toBe(
       ''
     );
@@ -703,39 +769,33 @@ describe('Six live source adapters', () => {
     );
     expect(translateFuliTag('always_free', 'zh')).toBe('永久免费');
     expect(translateFuliTag('免费试用', 'en')).toBe('Free Trial');
+  });
 
+  it.skipIf(!runLiveTests)('navBootstrap adapter loads v2 /deal/api/nav/fuli categories, clean descriptions, and bilingual zh/en (B6)', async () => {
     const [navZh, navEn] = await Promise.all([
       fetchNavBootstrap({ forceRefresh: true, lang: 'zh' }),
       fetchNavBootstrap({ forceRefresh: false, lang: 'en' }),
     ]);
-    expect(navZh.treeGroups).toHaveLength(6);
-    expect(navZh.totalSites).toBeGreaterThanOrEqual(700);
-    expect(navZh.topTagChips.length).toBeGreaterThanOrEqual(20);
+    expect(navZh.treeGroups.length).toBeGreaterThanOrEqual(8);
+    expect(navZh.totalSites).toBeGreaterThanOrEqual(500);
+    expect(navZh.topTagChips.length).toBeGreaterThanOrEqual(15);
     expect(Array.isArray(navZh.allCards[0].filterKeys.tags)).toBe(true);
-
-    // Upstream fixed duplicate ACE Studio rows & pipe-enum summaries
-    const aceZh = navZh.allCards.filter((c) => c.title.includes('ACE Studio'));
-    const aceEn = navEn.allCards.filter((c) => c.title.includes('ACE Studio'));
-    expect(aceZh).toHaveLength(1);
-    expect(aceZh[0].summary).toContain('积分');
-    expect(aceEn[0].summary).toMatch(/[A-Za-z]{4,}/);
+    expect(navEn.treeGroups.some((g) => /[A-Za-z]{3,}/.test(g.category.name))).toBe(true);
 
     // Ensure no raw unvalued or bogus enum-only summaries leak into Chinese UI summaries
     expect(navZh.allCards.some((c) => (c.summary || '').includes('(unvalued)'))).toBe(false);
     expect(navZh.allCards.some((c) => (c.summary || '').includes('待估值'))).toBe(false);
-    expect(navZh.topTagChips.find((t) => t.key === 'official_verified')?.label).toBe('官方核验');
-    expect(navEn.topTagChips.find((t) => t.key === 'official_verified')?.label).toBe(
-      'Official Verified'
-    );
-  }, 20000);
+  }, 25000);
 
-  it('blog adapter fetches Halo posts, builds categories/tags, and sorts correctly', async () => {
+  it.skipIf(!runLiveTests)('blog adapter fetches Halo posts, builds categories/tags, and sorts correctly', async () => {
     const blog = await fetchBlogPosts({ forceRefresh: true, lang: 'zh' });
     expect(blog.totalCount).toBeGreaterThan(50);
     expect(blog.categoryChips.length).toBeGreaterThan(0);
     expect(blog.tagChips.length).toBeGreaterThan(0);
     expect(blog.cards[0].url?.startsWith('https://halo.lalyvip.com/')).toBe(true);
+  }, 20000);
 
+  it('sorts blog cards cleanly by newest, views, and pinned', () => {
     const mockPosts: RadarCard[] = [
       {
         id: 'blog:1',
@@ -784,7 +844,256 @@ describe('Six live source adapters', () => {
       'blog:3',
       'blog:1',
     ]);
-  }, 20000);
+  });
+
+  it('fetches blog posts via primary /deal/api/blog/feed with ETag/304 and falls back to Halo on 404/501/network error (AC-6)', async () => {
+    await storageRemove('cache:blog:posts:v1');
+    await storageRemove('cache:blog:feed:etag:v1');
+
+    const fetchMock = vi
+      .fn()
+      // 1. Primary /deal/api/blog/feed 200 + ETag
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ etag: 'W/"blog-etag-1"' }),
+        json: async () => ({
+          ok: true,
+          data: {
+            items: [
+              {
+                id: 'post-42',
+                slug: 'ai-guide-42',
+                title: 'Aggregated Halo Post',
+                summary: 'Read-only blog proxy summary',
+                permalink: '/archives/ai-guide-42',
+                published_at: '2026-12-04T08:00:00Z',
+                author: 'Laly',
+                views: 120,
+                pinned: true,
+                categories: [{ slug: 'guides', name: 'AI 指南' }],
+                tags: [{ slug: 'flywheel-guide', name: 'flywheel-guide' }],
+              },
+            ],
+          },
+        }),
+      })
+      // 2. Primary /deal/api/blog/feed 304 Not Modified -> sends If-None-Match & reuses cache
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 304,
+        headers: new Headers(),
+      })
+      // 3. Primary 404 -> falls back to HALO_POSTS_API
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        headers: new Headers(),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          hasNext: false,
+          totalPages: 1,
+          items: [
+            {
+              metadata: { name: 'halo-raw-404' },
+              spec: { title: 'Halo 404 Fallback Post', slug: 'halo-404', publishTime: '2026-12-03T10:00:00Z' },
+              status: { permalink: '/archives/halo-404', excerpt: 'Direct Halo fallback' },
+              categories: [{ metadata: { name: 'cat-1' }, spec: { displayName: '教程', slug: 'tut' } }],
+              tags: [],
+            },
+          ],
+        }),
+      })
+      // 4. Primary 501 -> falls back to HALO_POSTS_API
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 501,
+        headers: new Headers(),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          hasNext: false,
+          totalPages: 1,
+          items: [
+            {
+              metadata: { name: 'halo-raw-501' },
+              spec: { title: 'Halo 501 Fallback Post', slug: 'halo-501' },
+              status: { permalink: '/archives/halo-501' },
+            },
+          ],
+        }),
+      })
+      // 5. Primary network error -> falls back to HALO_POSTS_API
+      .mockRejectedValueOnce(new Error('network timeout'))
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          hasNext: false,
+          totalPages: 1,
+          items: [
+            {
+              metadata: { name: 'halo-raw-net' },
+              spec: { title: 'Halo Network Fallback Post', slug: 'halo-net' },
+              status: { permalink: '/archives/halo-net' },
+            },
+          ],
+        }),
+      });
+
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const primary = await fetchBlogPosts({ forceRefresh: true, lang: 'zh' });
+      expect(fetchMock.mock.calls[0][0]).toBe(`${DEAL_BLOG_FEED_API}?page=1&page_size=100`);
+      expect(primary.fromCache).toBe(false);
+      expect(primary.guidesCount).toBe(1);
+      expect(primary.cards[0].id).toBe('blog:post-42');
+      expect(primary.cards[0].favKey).toBe('post:blog:post-42');
+      expect(primary.cards[0].url).toBe('https://halo.lalyvip.com/archives/ai-guide-42');
+
+      // Expire blog cache timestamp so next non-forced fetch probes primary with If-None-Match
+      await storageSet('cache:blog:posts:v1', {
+        fetchedAt: Date.now() - BLOG_CACHE_TTL_MS - 5000,
+        data: (await getCached<unknown[]>('cache:blog:posts:v1', Number.MAX_SAFE_INTEGER))?.data,
+      });
+      const revalidated = await fetchBlogPosts({ forceRefresh: false, lang: 'zh' });
+      expect(fetchMock.mock.calls[1][0]).toBe(`${DEAL_BLOG_FEED_API}?page=1&page_size=100`);
+      expect((fetchMock.mock.calls[1][1]?.headers as Record<string, string>)['If-None-Match']).toBe(
+        'W/"blog-etag-1"'
+      );
+      expect(revalidated.fromCache).toBe(true);
+      expect(revalidated.cards[0].id).toBe('blog:post-42');
+
+      // 404 fallback
+      const fallback404 = await fetchBlogPosts({ forceRefresh: true, lang: 'zh' });
+      expect(fetchMock.mock.calls[2][0]).toBe(`${DEAL_BLOG_FEED_API}?page=1&page_size=100`);
+      expect(fetchMock.mock.calls[3][0]).toBe(`${HALO_POSTS_API}?page=1&size=200`);
+      expect(fallback404.cards[0].id).toBe('blog:halo-raw-404');
+
+      // 501 fallback
+      const fallback501 = await fetchBlogPosts({ forceRefresh: true, lang: 'zh' });
+      expect(fetchMock.mock.calls[5][0]).toBe(`${HALO_POSTS_API}?page=1&size=200`);
+      expect(fallback501.cards[0].id).toBe('blog:halo-raw-501');
+
+      // Network error fallback
+      const fallbackNet = await fetchBlogPosts({ forceRefresh: true, lang: 'zh' });
+      expect(fetchMock.mock.calls[7][0]).toBe(`${HALO_POSTS_API}?page=1&size=200`);
+      expect(fallbackNet.cards[0].id).toBe('blog:halo-raw-net');
+    } finally {
+      vi.unstubAllGlobals();
+      await storageRemove('cache:blog:posts:v1');
+      await storageRemove('cache:blog:feed:etag:v1');
+    }
+  });
+
+  it('paginates /deal/api/blog/feed across pages and deduplicates overlapping entries', async () => {
+    await storageRemove('cache:blog:posts:v1');
+    await storageRemove('cache:blog:feed:etag:v1');
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          ok: true,
+          meta: { page: 1, page_size: 100, has_next: true, total_pages: 2 },
+          data: {
+            items: [
+              { id: 'post-1', slug: 'post-1', title: 'First Post', permalink: '/archives/post-1' },
+              { id: 'post-2', slug: 'post-2', title: 'Shared Post', permalink: '/archives/post-2' },
+            ],
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          ok: true,
+          meta: { page: 2, page_size: 100, has_next: false, total_pages: 2 },
+          data: {
+            items: [
+              { id: 'post-2', slug: 'post-2', title: 'Shared Post Dup', permalink: '/archives/post-2' },
+              { id: 'post-3', slug: 'post-3', title: 'Third Post', permalink: '/archives/post-3' },
+            ],
+          },
+        }),
+      });
+
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const res = await fetchBlogPosts({ forceRefresh: true, lang: 'zh' });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls[0][0]).toBe(`${DEAL_BLOG_FEED_API}?page=1&page_size=100`);
+      expect(fetchMock.mock.calls[1][0]).toBe(`${DEAL_BLOG_FEED_API}?page=2&page_size=100`);
+      expect(res.cards.map((c) => c.id)).toEqual(['blog:post-1', 'blog:post-2', 'blog:post-3']);
+    } finally {
+      vi.unstubAllGlobals();
+      await storageRemove('cache:blog:posts:v1');
+      await storageRemove('cache:blog:feed:etag:v1');
+    }
+  });
+
+  it('derives Halo post favorite defaults (source_site, badge, route) in buildFavoriteCreatePayload & toggleFavoriteItem', async () => {
+    await storageRemove(FAVORITES_STORAGE_KEY);
+    const payloadDefault = buildFavoriteCreatePayload({
+      item_key: 'post:blog:post-42',
+      item_type: 'post',
+      source_site: 'lalyvip.com',
+      title: 'Aggregated Halo Post',
+      url: 'https://halo.lalyvip.com/archives/ai-guide-42',
+      meta: { badges: ['AI 指南'] },
+      folder: 'default',
+      note: '',
+      updated_at: '2026-12-04T00:00:00Z',
+    });
+    expect(payloadDefault.source_site).toBe('halo.lalyvip.com');
+    expect(payloadDefault.badge).toBe('AI 指南');
+    expect(payloadDefault.route).toBe('/blog');
+
+    const fetchMock = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, data: { id: 'fav-blog-1' } }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const toggled = await toggleFavoriteItem(
+        {
+          item_key: 'post:blog:post-99',
+          item_type: 'post',
+          source_site: '',
+          title: 'Fallback Badge Post',
+          url: 'https://halo.lalyvip.com/archives/post-99',
+        },
+        'jwt-blog-1',
+        true
+      );
+      expect(toggled.favorited).toBe(true);
+      expect(toggled.items[0].source_site).toBe('halo.lalyvip.com');
+      expect(toggled.items[0].badge).toBe('博客');
+      expect(toggled.items[0].route).toBe('/blog');
+
+      const sentBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+      expect(sentBody.source_site).toBe('halo.lalyvip.com');
+      expect(sentBody.badge).toBe('博客');
+      expect(sentBody.route).toBe('/blog');
+    } finally {
+      vi.unstubAllGlobals();
+      await storageRemove(FAVORITES_STORAGE_KEY);
+    }
+  });
 });
 
 describe('Local notes scratchpad storage', () => {
@@ -844,7 +1153,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
     expect(getTabCacheTtlMs('ai-cn')).toBe(1_800_000);
     expect(getTabCacheTtlMs('nav')).toBe(1_800_000);
 
-    await storageSet('cache:v6:deals:clues', {
+    await storageSet('cache:v7:deals:clues', {
       fetchedAt: Date.now() - (DEALS_CACHE_TTL_MS + 60_000),
       data: {
         must_grab: false,
@@ -870,22 +1179,27 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       const res = await fetchDeals('clues', { forceRefresh: false, lang: 'zh' });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(fetchMock.mock.calls[0][0]).toBe(
-        `https://lalyvip.com/deal/api/deals?sort=newest&min_score=${DEALS_DEFAULT_MIN_SCORE}&page=1&page_size=50&limit=50&offset=0`
+        `https://lalyvip.com/deal/api/deals?pool=clues&sort=newest&min_score=${DEALS_DEFAULT_MIN_SCORE}&page=1&page_size=50&limit=50&offset=0&fields=compact&lang=zh`
       );
       expect(fetchMock.mock.calls[0][1]?.cache).toBe('no-store');
       expect(res.cards[0].title).toBe('Fresh newest deal');
     } finally {
       vi.unstubAllGlobals();
-      await storageRemove('cache:v6:deals:clues');
+      await storageRemove('cache:v7:deals:clues');
     }
   });
 
-  it('purges legacy cache:v1-v5 keys without touching user data, preserves scrolled pages on head refresh, and appends cache-buster on forceRefresh', async () => {
+  it('purges legacy cache:v1-v6 keys without touching user data, preserves scrolled pages on head refresh, and appends cache-buster on forceRefresh', async () => {
     await storageSet('cache:v4:deals:clues', { obsolete: true });
     await storageSet('cache:v5:deals:clues', { obsolete: true });
-    await storageSet('cache:v6:deals:clues', {
+    await storageSet('cache:v6:deals:clues', { obsolete: true });
+    await storageSet('cache:v3:ai:cn:zh', { obsolete: true });
+    await storageSet('cache:v3:vps-cn:zh', { obsolete: true });
+    await storageSet('cache:v3:nav:fuli:zh', { obsolete: true });
+    await storageSet('cache:v4:nav:fuli', { items: [], boards: [] });
+    await storageSet('cache:v7:deals:clues', {
       fetchedAt: Date.now(),
-      data: { must_grab: false, totals: { all: 1 }, deals: [{ id: 101, title: 'Cached v6 deal' }] },
+      data: { must_grab: false, totals: { all: 1 }, deals: [{ id: 101, title: 'Cached v7 deal' }] },
     });
     await storageSet('laly_radar_notes_v1', [{ id: 'keep-me' }]);
 
@@ -893,10 +1207,17 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
 
     const storedV4 = await getCached('cache:v4:deals:clues', DEALS_CACHE_TTL_MS);
     const storedV5 = await getCached('cache:v5:deals:clues', DEALS_CACHE_TTL_MS);
-    const cachedV6 = await getCached('cache:v6:deals:clues', DEALS_CACHE_TTL_MS);
+    const storedV6 = await getCached('cache:v6:deals:clues', DEALS_CACHE_TTL_MS);
+    const cachedV7 = await getCached('cache:v7:deals:clues', DEALS_CACHE_TTL_MS);
     expect(storedV4).toBeNull();
     expect(storedV5).toBeNull();
-    expect(cachedV6?.data).toBeTruthy();
+    expect(storedV6).toBeNull();
+    expect(await storageGet('cache:v3:ai:cn:zh')).toBeNull();
+    expect(await storageGet('cache:v3:vps-cn:zh')).toBeNull();
+    expect(await storageGet('cache:v3:nav:fuli:zh')).toBeNull();
+    expect(await storageGet('cache:v4:nav:fuli')).toEqual({ items: [], boards: [] });
+    expect(cachedV7?.data).toBeTruthy();
+    await storageRemove('cache:v4:nav:fuli');
     expect(await storageGet<Array<{ id: string }>>('laly_radar_notes_v1')).toEqual([
       { id: 'keep-me' },
     ]);
@@ -916,7 +1237,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       const res = await fetchDeals('clues', { forceRefresh: true, lang: 'zh' });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(String(fetchMock.mock.calls[0][0])).toMatch(
-        /^https:\/\/lalyvip\.com\/deal\/api\/deals\?sort=newest&min_score=4&page=1&page_size=50&limit=50&offset=0&_t=\d+$/
+        /^https:\/\/lalyvip\.com\/deal\/api\/deals\?pool=clues&sort=newest&min_score=4&page=1&page_size=50&limit=50&offset=0&fields=compact&lang=zh&_t=\d+$/
       );
       expect(fetchMock.mock.calls[0][1]?.cache).toBe('no-store');
       expect(res.cards[0].title).toBe('Force refreshed deal');
@@ -946,7 +1267,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       expect(merged.nextOffset).toBe(100);
     } finally {
       vi.unstubAllGlobals();
-      await storageRemove('cache:v6:deals:clues');
+      await storageRemove('cache:v7:deals:clues');
       await storageRemove('laly_radar_notes_v1');
     }
   });
@@ -1019,7 +1340,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
         existingTotalCount: firstPage.totalCount,
       });
       expect(String(fetchMock.mock.calls[0][0])).toBe(
-        'https://lalyvip.com/deal/api/deals?sort=newest&min_score=4&category=ai_credit&page=1&page_size=50&limit=50&offset=0&include_totals=0'
+        'https://lalyvip.com/deal/api/deals?pool=clues&sort=newest&min_score=4&category=ai_credit&page=1&page_size=50&limit=50&offset=0&include_totals=0&fields=compact&lang=zh'
       );
       expect(filtered.totalCount).toBe(3350);
       expect(filtered.categoryChips).toEqual(firstPage.categoryChips);
@@ -1027,7 +1348,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       // Pagination (offset > 0) always appends include_totals=0
       await fetchMoreDeals(firstPage, { lang: 'zh', category: 'ai_credit' });
       expect(String(fetchMock.mock.calls[1][0])).toBe(
-        'https://lalyvip.com/deal/api/deals?sort=newest&min_score=4&category=ai_credit&page=2&page_size=50&limit=50&offset=50&include_totals=0'
+        'https://lalyvip.com/deal/api/deals?pool=clues&sort=newest&min_score=4&category=ai_credit&page=2&page_size=50&limit=50&offset=50&include_totals=0&fields=compact&lang=zh'
       );
 
       // HTTP 429 with Retry-After cools down locally without immediately hitting network on next attempt
@@ -1048,16 +1369,24 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       await resetDealsBackoffForTest();
 
       // Semi-static adapters omit cache:'no-store' by default, and use 'no-store' on forceRefresh: true
+      await storageRemove('cache:v4:nav:fuli:zh');
+      await storageRemove('cache:v2:rankings:value');
       fetchMock.mockResolvedValue({
         ok: true,
         status: 200,
-        headers: new Headers(),
+        headers: new Headers({ 'content-type': 'application/json' }),
         json: async () => ({
-          categories: [{ id: 1, name: 'AI', slug: 'ai', sort_order: 1 }],
-          sites: [],
-          top_tags: [],
-          meta: { generated_date: '2026-11-27' },
-          cards: {},
+          ok: true,
+          data: {
+            items: [],
+            categories: [{ key: 'ai', label: 'AI', count: 0 }],
+          },
+          meta: {
+            generated_date: '2026-11-27',
+            total: 0,
+            total_pages: 1,
+            facets: { boards: [{ key: 'ai', label: 'AI', count: 0 }] },
+          },
         }),
       });
       await fetchNavBootstrap({ forceRefresh: false, lang: 'zh' });
@@ -1074,9 +1403,191 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
     } finally {
       vi.unstubAllGlobals();
       await resetDealsBackoffForTest();
-      await storageRemove('cache:v6:deals:clues');
-      await storageRemove('cache:v2:fuli:bootstrap');
-      await storageRemove('cache:v1:rankings');
+      await storageRemove('cache:v7:deals:clues');
+      await storageRemove('cache:v4:nav:fuli:zh');
+      await storageRemove('cache:v2:rankings:value');
+    }
+  });
+
+  it('supports subdivided games/tools pools, radar/counts, and grouped clues category matching', async () => {
+    await resetDealsBackoffForTest();
+    await storageRemove('cache:v1:deals:counts');
+    await storageRemove('cache:v7:deals:games');
+    await storageRemove('cache:v7:deals:tools');
+    await storageRemove('cache:v7:deals:clues');
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/deal/api/radar/counts')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          json: async () => ({
+            ok: true,
+            data: {
+              mustgrab: 8,
+              hotspots: 20,
+              games: 503,
+              tools: 477,
+              clues: 3376,
+              vendor: 500,
+              raw: 44290,
+            },
+            error: null,
+          }),
+        };
+      }
+      if (url.includes('pool=games')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          json: async () => ({
+            must_grab: false,
+            total: url.includes('subcat=freebie') ? 195 : 503,
+            has_more: true,
+            totals: {
+              all: 503,
+              by_pool: { games: 503, tools: 477, clues: 3376 },
+              by_subcat: url.includes('include_totals=0')
+                ? null
+                : { freebie: 195, console: 148, pc_deal: 160 },
+            },
+            deals: [
+              {
+                id: 7001,
+                title: 'Epic Games Freebie',
+                category: 'game',
+                radar_pool: 'games',
+                radar_subcat: 'freebie',
+                created_at: '2026-12-03T06:00:00Z',
+              },
+            ],
+          }),
+        };
+      }
+      if (url.includes('pool=tools')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          json: async () => ({
+            must_grab: false,
+            total: 477,
+            has_more: true,
+            totals: {
+              all: 477,
+              by_pool: { games: 503, tools: 477, clues: 3376 },
+              by_subcat: { software: 191, opensource: 244, dev: 42 },
+            },
+            deals: [
+              {
+                id: 8001,
+                title: 'Self-hosted Radar Tool',
+                category: 'software',
+                radar_pool: 'tools',
+                radar_subcat: 'opensource',
+                created_at: '2026-12-03T07:00:00Z',
+              },
+            ],
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => ({
+          must_grab: false,
+          total: 3376,
+          has_more: true,
+          totals: {
+            all: 3376,
+            by_pool: { games: 503, tools: 477, clues: 3376 },
+            by_category: {
+              ai_credit: 900,
+              vps: 120,
+              cloud: 80,
+              domain: 30,
+              proxy: 45,
+              sms: 15,
+              media: 60,
+              edu: 40,
+            },
+          },
+          deals: [
+            {
+              id: 9001,
+              title: 'Oracle Cloud Free VPS',
+              category: 'vps',
+              radar_pool: 'clues',
+              radar_subcat: 'vps',
+              created_at: '2026-12-03T08:00:00Z',
+            },
+          ],
+        }),
+      };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    try {
+      const counts = await fetchRadarCounts({ forceRefresh: true, lang: 'zh' });
+      expect(counts.games).toBe(503);
+      expect(counts.tools).toBe(477);
+      expect(counts.clues).toBe(3376);
+      expect(counts.raw).toBe(44290);
+
+      const gamesRes = await fetchDeals('games', { forceRefresh: false, lang: 'zh' });
+      expect(String(fetchMock.mock.calls[1][0])).toContain('pool=games');
+      expect(String(fetchMock.mock.calls[1][0])).toContain('include_totals=1');
+      expect(gamesRes.totalCount).toBe(503);
+      expect(gamesRes.categoryChips.map((c) => [c.key, c.count])).toEqual([
+        ['freebie', 195],
+        ['pc_deal', 160],
+        ['console', 148],
+      ]);
+      expect(gamesRes.cards[0].filterKeys.subcat).toBe('freebie');
+      expect(matchesDealFilter(gamesRes.cards[0], 'games', 'freebie')).toBe(true);
+      expect(matchesDealFilter(gamesRes.cards[0], 'games', 'pc_deal')).toBe(false);
+
+      await fetchDeals('games', {
+        forceRefresh: false,
+        lang: 'zh',
+        category: 'freebie',
+        existingChips: gamesRes.categoryChips,
+        existingTotalCount: gamesRes.totalCount,
+      });
+      const gamesSubcatUrl = String(fetchMock.mock.calls[2][0]);
+      expect(gamesSubcatUrl).toContain('pool=games');
+      expect(gamesSubcatUrl).toContain('subcat=freebie');
+      expect(gamesSubcatUrl).not.toContain('category=freebie');
+
+      const toolsRes = await fetchDeals('tools', { forceRefresh: false, lang: 'zh' });
+      expect(String(fetchMock.mock.calls[3][0])).toContain('pool=tools');
+      expect(String(fetchMock.mock.calls[3][0])).toContain('include_totals=1');
+      expect(toolsRes.categoryChips.map((c) => [c.key, c.count])).toEqual([
+        ['software', 191],
+        ['opensource', 244],
+        ['dev', 42],
+      ]);
+      expect(matchesDealFilter(toolsRes.cards[0], 'tools', 'opensource')).toBe(true);
+
+      const cluesRes = await fetchDeals('clues', { forceRefresh: false, lang: 'zh' });
+      expect(cluesRes.categoryChips.map((c) => [c.key, c.count])).toEqual([
+        ['ai_credit', 900],
+        ['vps_cloud', 200],
+        ['domain_net', 90],
+        ['media_edu', 100],
+      ]);
+      expect(matchesDealFilter(cluesRes.cards[0], 'clues', 'vps_cloud')).toBe(true);
+      expect(matchesDealFilter(cluesRes.cards[0], 'clues', 'domain_net')).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      await storageRemove('cache:v1:deals:counts');
+      await storageRemove('cache:v7:deals:games');
+      await storageRemove('cache:v7:deals:tools');
+      await storageRemove('cache:v7:deals:clues');
     }
   });
 
@@ -1142,18 +1653,20 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       expect(tgOkEn?.warningText).toContain('Telegram social channel');
     } finally {
       vi.unstubAllGlobals();
-      await storageRemove('cache:v6:deals:clues');
+      await storageRemove('cache:v7:deals:clues');
     }
   });
 });
 
 describe('GitHub Trending & Nav/Repo Favorites Sync', () => {
-  it('fetches live GitHub trending projects and sorts by 24h delta, 7d delta, stars, and newest', async () => {
+  it.skipIf(!runLiveTests)('fetches live GitHub trending projects', async () => {
     const trending = await fetchGithubTrending({ forceRefresh: true });
     expect(trending.totalCount).toBeGreaterThan(50);
     expect(trending.languageChips.length).toBeGreaterThan(0);
     expect(trending.items[0].html_url.startsWith('https://github.com/')).toBe(true);
+  }, 20000);
 
+  it('sorts trending repos by 24h delta, 7d delta, stars, and newest', () => {
     const mockItems = [
       {
         id: '1',
@@ -1188,7 +1701,65 @@ describe('GitHub Trending & Nav/Repo Favorites Sync', () => {
     expect(sortTrendingRepos(mockItems, 'delta7d').map((x) => x.id)).toEqual(['2', '1']);
     expect(sortTrendingRepos(mockItems, 'stars').map((x) => x.id)).toEqual(['1', '2']);
     expect(sortTrendingRepos(mockItems, 'newest').map((x) => x.id)).toEqual(['2', '1']);
-  }, 20000);
+  });
+
+  it('unwraps v2 ApiEnvelope in fetchGithubTrending and throws when ok is false', async () => {
+    await storageRemove('cache:v1:github:trending');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          data: {
+            items: [
+              {
+                id: 'gh-1',
+                name: 'anthropic/claude-code',
+                description: 'CLI agent',
+                aiSummary: 'Agentic CLI',
+                language: 'TypeScript',
+                topics: ['ai', 'cli'],
+                stars: 12000,
+                enteredAt: 1700000000000,
+                observedAt: 1700000100000,
+                trends: { '24': { delta: 450 }, '72': { delta: 900 }, '168': { delta: 1500 } },
+              },
+            ],
+            total: 1,
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: false,
+          error: { code: 'UPSTREAM_FAIL', message: 'Trending service unavailable' },
+        }),
+      });
+
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const okRes = await fetchGithubTrending({ forceRefresh: true });
+      expect(fetchMock.mock.calls[0][0]).toBe(TRENDING_PROJECTS_API);
+      expect(okRes.totalCount).toBe(1);
+      expect(okRes.items[0].full_name).toBe('anthropic/claude-code');
+      expect(okRes.items[0].stars).toBe(12000);
+      expect(okRes.items[0].delta24h).toBe(450);
+      expect(okRes.languageChips).toContainEqual(
+        expect.objectContaining({ key: 'TypeScript', count: 1 })
+      );
+
+      await expect(fetchGithubTrending({ forceRefresh: true })).rejects.toThrow(
+        'Trending service unavailable'
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      await storageRemove('cache:v1:github:trending');
+    }
+  });
 
   it('normalizes keys, bridges laly_go_favs IDs, toggles repos, and syncs favorites with laly-account', async () => {
     expect(normalizeSiteKey('https://www.example.com/path')).toBe('site:example.com');
@@ -1218,25 +1789,29 @@ describe('GitHub Trending & Nav/Repo Favorites Sync', () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        json: async () => ({ ok: true, item: { item_key: 'repo:yetone/magpie' } }),
+        json: async () => ({ ok: true, data: { id: 'fav_701', target_id: 'repo:yetone/magpie' } }),
       })
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
         json: async () => ({
           ok: true,
-          items: [
-            navRes.items[0],
-            {
-              item_key: 'repo:yetone/magpie',
-              item_type: 'repo',
-              source_site: 'trending.lalyvip.com',
-              title: 'yetone/magpie',
-              url: 'https://github.com/yetone/magpie',
-              updated_at: '2026-11-26T15:30:00Z',
-              deleted_at: null,
-            },
-          ],
+          data: {
+            items: [
+              navRes.items[0],
+              {
+                id: 'fav_701',
+                target_id: 'repo:yetone/magpie',
+                item_key: 'repo:yetone/magpie',
+                item_type: 'repo',
+                source_site: 'trending.lalyvip.com',
+                title: 'yetone/magpie',
+                url: 'https://github.com/yetone/magpie',
+                updated_at: '2026-11-26T15:30:00Z',
+                deleted_at: null,
+              },
+            ],
+          },
         }),
       });
     vi.stubGlobal('fetch', fetchMock);
@@ -1254,10 +1829,11 @@ describe('GitHub Trending & Nav/Repo Favorites Sync', () => {
         true
       );
       expect(toggled.favorited).toBe(true);
-      expect(fetchMock.mock.calls[0][0]).toBe(`${ACCOUNT_FAVORITES_BASE}/upsert`);
+      expect(fetchMock.mock.calls[0][0]).toBe(ACCOUNT_FAVORITES_BASE);
+      expect((fetchMock.mock.calls[0][1] as RequestInit).method).toBe('POST');
       expect(fetchMock.mock.calls[0][1]?.headers).toEqual({
+        Accept: 'application/json',
         'Content-Type': 'application/json',
-        'X-Laly-Client': 'ext',
         Authorization: 'Bearer jwt-123',
       });
 
@@ -1265,9 +1841,35 @@ describe('GitHub Trending & Nav/Repo Favorites Sync', () => {
       expect(synced.some((x) => x.item_key === 'repo:yetone/magpie')).toBe(true);
       expect(fetchMock.mock.calls[1][0]).toBe(`${ACCOUNT_FAVORITES_BASE}/sync`);
       expect(fetchMock.mock.calls[1][1]?.credentials).toBe('include');
+
+      // Custom folders, folder assignment, and guest/signed-in quota computation
+      await storageRemove(FAVORITE_FOLDERS_STORAGE_KEY);
+      const initialFolders = await loadFavoriteFolders(synced);
+      expect(initialFolders).toContain('日常高频');
+      const updatedFolders = await addFavoriteFolder('出海工具', synced);
+      expect(updatedFolders).toContain('出海工具');
+
+      const movedItems = await updateFavoriteFolder('repo:yetone/magpie', '出海工具');
+      const movedRepo = movedItems.find((x) => x.item_key === 'repo:yetone/magpie');
+      expect(movedRepo?.folder).toBe('出海工具');
+
+      expect(computeFavoriteQuota(50, false)).toEqual({
+        total: 50,
+        limit: 100,
+        pct: 50,
+        nearLimit: false,
+      });
+      expect(computeFavoriteQuota(90, false).nearLimit).toBe(true);
+      expect(computeFavoriteQuota(200, true)).toEqual({
+        total: 200,
+        limit: 1000,
+        pct: 20,
+        nearLimit: false,
+      });
     } finally {
       vi.unstubAllGlobals();
       await storageRemove(FAVORITES_STORAGE_KEY);
+      await storageRemove(FAVORITE_FOLDERS_STORAGE_KEY);
     }
   });
 
@@ -1298,7 +1900,7 @@ describe('GitHub Trending & Nav/Repo Favorites Sync', () => {
       expect(fetchMock.mock.calls[0][1]?.method).toBe('POST');
       expect(fetchMock.mock.calls[0][1]?.cache).toBe('no-store');
       expect(fetchMock.mock.calls[0][1]?.body).toBe(
-        JSON.stringify({ url: 'https://github.com/yetone/magpie' })
+        JSON.stringify({ full_name: 'yetone/magpie', url: 'https://github.com/yetone/magpie' })
       );
 
       const polled = await pollSubmissionStatus('sub-1');
@@ -1507,7 +2109,7 @@ describe('Vendor medal icon matching & fallback', () => {
 });
 
 describe('AI Reset Radar & Rankings adapters', () => {
-  it('fetches and normalizes AI subscription reset radar entries and sources', async () => {
+  it.skipIf(!runLiveTests)('fetches and normalizes AI subscription reset radar entries and sources', async () => {
     const res = await fetchResetRadar({ forceRefresh: true, lang: 'zh' });
     expect(res.cards.length).toBeGreaterThan(0);
     expect(res.sources.length).toBeGreaterThan(0);
@@ -1517,10 +2119,31 @@ describe('AI Reset Radar & Rankings adapters', () => {
     expect(['teaser', 'reset', 'card']).toContain(res.cards[0].filterKeys.kind);
   }, 15000);
 
-  it('fetches third-party model and coding leaderboards only', async () => {
+  it('rejects HTML fallback responses cleanly instead of looping on invalid JSON', async () => {
+    await storageRemove('cache:v2:reset:entries');
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
+      json: async () => {
+        throw new Error('should not parse HTML as JSON');
+      },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await expect(fetchResetRadar({ forceRefresh: true, lang: 'zh' })).rejects.toThrow(
+        /HTML|JSON/i
+      );
+    } finally {
+      vi.unstubAllGlobals();
+      await storageRemove('cache:v2:reset:entries');
+    }
+  });
+
+  it.skipIf(!runLiveTests)('fetches live /deal/api/rankings/value and external third-party boards cleanly', async () => {
     const res = await fetchRankings({ forceRefresh: true });
-    expect(res.modelsCard?.key).toBe('aa');
-    expect(res.modelsCard?.previewImageUrl).toBe('https://lalyvip.com/aa-preview.jpg');
+    expect(res.modelsCard?.key).toBe('value');
+    expect((res.modelsCard?.items ?? []).length).toBeGreaterThan(0);
     expect(res.externalBoards.some((b) => b.url.includes('vals.ai/benchmarks/vibe-code'))).toBe(true);
     expect(res.externalBoards.every((b) => !b.url.includes('lalyvip.com'))).toBe(true);
   }, 15000);
@@ -1612,7 +2235,10 @@ describe('laly-go full navigation directory & federated search', () => {
     expect(matchesNavTokens('ExpressVPN 商业付费 工具', '付费vpn')).toBe(true);
     expect(matchesNavTokens('某某加速器 商业付费 工具', '付费vpn')).toBe(false);
     expect(buildGoBoardSignature('vpn', 'all', '免费 VPN 与加速器')).toBe(
-      'vpn|all|免费 VPN 与加速器'
+      'vpn|all|免费 VPN 与加速器|clicks'
+    );
+    expect(buildGoBoardSignature('vpn', 'all', '免费 VPN 与加速器', 'az')).toBe(
+      'vpn|all|免费 VPN 与加速器|az'
     );
 
     const fuliCards: RadarCard[] = [
@@ -1682,8 +2308,8 @@ describe('laly-go full navigation directory & federated search', () => {
 
   it('uses credentials:omit, storage caching, 60s search cache, AbortSignal, and 429 cooldown', async () => {
     resetGoNavCachesForTest();
-    await storageRemove('cache:v1:go:meta');
-    await storageRemove('cache:v1:go:board:vpn:*:*');
+    await storageRemove('cache:v2:go:meta');
+    await storageRemove('cache:v2:go:board:vpn:*:*:clicks');
 
     const fetchMock = vi
       .fn()
@@ -1803,65 +2429,53 @@ describe('laly-go full navigation directory & federated search', () => {
     } finally {
       vi.unstubAllGlobals();
       resetGoNavCachesForTest();
-      await storageRemove('cache:v1:go:meta');
-      await storageRemove('cache:v1:go:board:vpn:*:*');
+      await storageRemove('cache:v2:go:meta');
+      await storageRemove('cache:v2:go:board:vpn:*:*:clicks');
     }
   });
 
-  it('verifies live /go/api/meta, /go/api/boards/vpn, and /go/api/search acceptance queries', async () => {
+  it.skipIf(!runLiveTests)('verifies live /deal/api/nav/catalog metadata, cat filter, sort options, and search queries', async () => {
     resetGoNavCachesForTest();
-    await storageRemove('cache:v1:go:meta');
-    await storageRemove('cache:v1:go:board:vpn:*:*');
+    await storageRemove('cache:v2:go:meta');
+    await storageRemove('cache:v2:go:board:proxy_vpn:*:*:clicks');
 
     const meta = await fetchGoMeta({ forceRefresh: true });
-    expect(meta.boards.length).toBeGreaterThanOrEqual(12);
-    expect(meta.activeTotal).toBeGreaterThan(4000);
-    for (const slug of ['vpn', 'proxy', 'sms', 'vcard']) {
+    expect(meta.boards.length).toBeGreaterThanOrEqual(10);
+    expect(meta.activeTotal).toBeGreaterThan(3500);
+    for (const slug of ['ai', 'cloud', 'proxy_vpn', 'mail_sms']) {
       expect(meta.boards.some((b) => b.slug === slug)).toBe(true);
     }
 
-    const vpnBoard = await fetchGoBoard('vpn', { limit: 24, forceRefresh: true, lang: 'zh' });
-    expect(vpnBoard.total).toBeGreaterThan(20);
-    expect(vpnBoard.cards.length).toBeGreaterThan(0);
-    for (const card of vpnBoard.cards) {
-      if (card.iconUrl) {
-        expect(card.iconUrl.startsWith('https://lalyvip.com/assets/icons/')).toBe(false);
-        expect(card.iconUrl.startsWith('https://lalyvip.com/go/assets/icons/')).toBe(true);
-      }
-    }
+    const proxyBoard = await fetchGoBoard('proxy_vpn', {
+      limit: 24,
+      sort: 'clicks',
+      forceRefresh: true,
+      lang: 'zh',
+    });
+    expect(proxyBoard.total).toBeGreaterThan(200);
+    expect(proxyBoard.cards.length).toBeGreaterThan(0);
 
-    const vpnRes = await searchGoNav('VPN', { limit: 50, bypassCache: true });
-    const vpnTitles = vpnRes.cards.map((c) => c.title);
-    expect(
-      ['VyprVPN', 'ExpressVPN', 'NordVPN', 'CyberGhost VPN', 'ProtonVPN'].filter((n) =>
-        vpnTitles.includes(n)
-      ).length
-    ).toBeGreaterThanOrEqual(4);
+    const azBoard = await fetchGoBoard('ai', {
+      limit: 12,
+      sort: 'az',
+      forceRefresh: true,
+      lang: 'zh',
+    });
+    expect(azBoard.sort).toBe('az');
+    expect(azBoard.cards.length).toBeGreaterThan(0);
 
-    const paidRes1 = await searchGoNav('付费vpn', { limit: 50, bypassCache: true });
-    const paidRes2 = await searchGoNav('付费 vpn', { limit: 50, bypassCache: true });
-    expect(paidRes1.cards.some((c) => /ExpressVPN|NordVPN|VyprVPN/i.test(c.title))).toBe(true);
-    expect(paidRes2.cards.some((c) => /ExpressVPN|NordVPN|VyprVPN/i.test(c.title))).toBe(true);
-    expect(paidRes1.cards.every((c) => c.categoryName !== '免费 VPN 与加速器')).toBe(true);
-
-    const freeRes = await searchGoNav('免费vpn', { limit: 50, bypassCache: true });
-    expect(
-      freeRes.cards.filter((c) => /Windscribe|ProtonVPN|VPN Gate|Hide\.me|Lantern/i.test(c.title))
-        .length
-    ).toBeGreaterThanOrEqual(2);
-
-    const [proxyRes, smsRes, vcardRes] = await Promise.all([
-      searchGoNav('住宅代理', { limit: 20, bypassCache: true }),
+    const [vpnRes, proxyRes, smsRes] = await Promise.all([
+      searchGoNav('VPN', { limit: 30, bypassCache: true }),
+      searchGoNav('代理', { limit: 20, bypassCache: true }),
       searchGoNav('接码', { limit: 20, bypassCache: true }),
-      searchGoNav('虚拟卡', { limit: 20, bypassCache: true }),
     ]);
+    expect(vpnRes.cards.length).toBeGreaterThan(0);
     expect(proxyRes.cards.length).toBeGreaterThan(0);
     expect(smsRes.cards.length).toBeGreaterThan(0);
-    expect(vcardRes.cards.length).toBeGreaterThan(0);
 
     resetGoNavCachesForTest();
-    await storageRemove('cache:v1:go:meta');
-    await storageRemove('cache:v1:go:board:vpn:*:*');
+    await storageRemove('cache:v2:go:meta');
+    await storageRemove('cache:v2:go:board:proxy_vpn:*:*:clicks');
   }, 30000);
 });
 
@@ -1887,7 +2501,7 @@ describe('Upgraded deals contract & public /deal/api/raw-pool adapter', () => {
         cursor: '1795956521:65131',
       })
     ).toBe(
-      'https://lalyvip.com/deal/api/raw-pool?page_size=50&limit=50&lang=zh&q=claude+-spam&stage=raw_only&channel=x&hours=72&cursor=1795956521%3A65131'
+      'https://lalyvip.com/deal/api/raw-pool?page_size=50&limit=50&lang=zh&q=claude+-spam&unrefined_only=1&channel=x&hours=72&cursor=1795956521%3A65131'
     );
     expect(buildRawPoolUrl({ page: 3, pageSize: 50 })).toBe(
       'https://lalyvip.com/deal/api/raw-pool?page_size=50&limit=50&lang=zh&page=3&offset=100'
@@ -2354,7 +2968,7 @@ describe('Upgraded deals contract & public /deal/api/raw-pool adapter', () => {
     }
   });
 
-  it('verifies live /deal/api/deals min_score=4, raw_pool_hits, and /deal/api/raw-pool contract', async () => {
+  it.skipIf(!runLiveTests)('verifies live /deal/api/deals min_score=4, raw_pool_hits, and /deal/api/raw-pool contract', async () => {
     await resetDealsBackoffForTest();
     await resetRawPoolCachesForTest();
 

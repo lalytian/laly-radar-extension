@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bookmark, Check, Cloud, ExternalLink, RefreshCw, Star, Trash2, TrendingUp, X } from 'lucide-react';
-import { formatStarsCount, formatVendorInitial, normalizeSearch, openExternalUrl, safeUrl } from '../lib/format';
-import { normalizeUrlForBookmarkMatch } from '../lib/favorites';
-import { MAIN_TAB_LABELS, t } from '../lib/i18n';
+import { normalizeSearch, safeUrl } from '../lib/format';
+import { computeFavoriteQuota } from '../lib/favorites';
+import { t } from '../lib/i18n';
 import {
   checkBookmarkPermissions,
   fetchBookmarksTree,
@@ -13,33 +12,68 @@ import {
   syncSingleFavoriteToChromeBookmark,
 } from '../features/browser-bookmarks/bookmarkSync';
 import { BOOKMARKS_OPTIONAL_PERMISSIONS } from '../features/browser-bookmarks/types';
-import type { FavoriteItem, Lang, MainTabId, TrendingRepoItem } from '../types/radar';
-import { shouldDisplayVendorBadge } from './RadarCardItem';
-import { VendorMedal } from './VendorMedal';
-
-type SavedFilterKind = 'all' | 'content' | 'site' | 'repo';
+import type {
+  ClaimBadgeItem,
+  ClaimLogItem,
+  ClaimSourceTab,
+  FavoriteItem,
+  Lang,
+  TrendingRepoItem,
+} from '../types/radar';
+import { SavedClaimsSection } from './saved/SavedClaimsSection';
+import { CONTENT_TYPES, SITE_TYPES, SavedFavoriteRow } from './saved/SavedFavoriteRow';
+import { SavedToolbar, type SavedFilterKind, type SavedSubTab } from './saved/SavedToolbar';
 
 interface SavedFavoritesViewProps {
   lang: Lang;
   favorites: FavoriteItem[];
+  folders?: string[];
   signedIn: boolean;
   syncing: boolean;
   trendingMap: Map<string, TrendingRepoItem>;
   navIconByHost?: Map<string, string>;
+  claimLogs?: ClaimLogItem[];
+  claimBadges?: ClaimBadgeItem[];
+  todayKey?: string;
   onSyncCloud: () => void;
   onRemoveFavorite: (item: FavoriteItem) => void;
+  onAddFolder?: (name: string) => void;
+  onChangeItemFolder?: (item: FavoriteItem, folder: string) => void;
+  onOpenCalendar?: () => void;
+  onTogglePermanent?: (
+    target: {
+      claim_key: string;
+      source_tab: ClaimSourceTab | '';
+      title: string;
+      vendor: string;
+      url: string;
+    },
+    currentlyPermanent: boolean
+  ) => void;
 }
 
 export const SavedFavoritesView: React.FC<SavedFavoritesViewProps> = ({
   lang,
   favorites,
+  folders = [],
   signedIn,
   syncing,
   trendingMap,
   navIconByHost,
+  claimLogs = [],
+  claimBadges = [],
+  todayKey = '',
   onSyncCloud,
   onRemoveFavorite,
+  onAddFolder,
+  onChangeItemFolder,
+  onOpenCalendar,
+  onTogglePermanent,
 }) => {
+  const [subTab, setSubTab] = useState<SavedSubTab>('favorites');
+  const [folderFilter, setFolderFilter] = useState<string>('all');
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [newFolderDraft, setNewFolderDraft] = useState('');
   const [kindFilter, setKindFilter] = useState<SavedFilterKind>('all');
   const [query, setQuery] = useState('');
   const [hasBookmarksPerm, setHasBookmarksPerm] = useState(false);
@@ -106,6 +140,66 @@ export const SavedFavoritesView: React.FC<SavedFavoritesViewProps> = ({
     return true;
   };
 
+  const counts = useMemo(() => {
+    let content = 0;
+    let site = 0;
+    let relay = 0;
+    let repo = 0;
+    for (const f of favorites) {
+      if (CONTENT_TYPES.has(f.item_type)) content += 1;
+      else if (f.item_type === 'relay') relay += 1;
+      else if (f.item_type === 'repo') repo += 1;
+      else if (SITE_TYPES.has(f.item_type)) site += 1;
+      else site += 1;
+    }
+    return { all: favorites.length, content, site, relay, repo };
+  }, [favorites]);
+
+  const folderCounts = useMemo(() => {
+    const map: Record<string, number> = { default: 0 };
+    for (const f of folders) map[f] = 0;
+    for (const item of favorites) {
+      const f = (item.folder || 'default').trim() || 'default';
+      map[f] = (map[f] ?? 0) + 1;
+    }
+    return map;
+  }, [favorites, folders]);
+
+  const quota = useMemo(
+    () => computeFavoriteQuota(favorites.length, signedIn),
+    [favorites.length, signedIn]
+  );
+
+  const todayClaims = useMemo(
+    () => (todayKey ? claimLogs.filter((l) => l.claim_date === todayKey && !l.deleted_at) : []),
+    [claimLogs, todayKey]
+  );
+
+  const permanentBadges = useMemo(
+    () => claimBadges.filter((b) => b.badge_mode === 'permanent' && !b.deleted_at),
+    [claimBadges]
+  );
+
+  const filtered = useMemo(() => {
+    const q = normalizeSearch(query);
+    return favorites.filter((f) => {
+      const itemFolder = (f.folder || 'default').trim() || 'default';
+      if (folderFilter !== 'all' && itemFolder !== folderFilter) return false;
+      const isContent = CONTENT_TYPES.has(f.item_type);
+      if (kindFilter === 'content' && !isContent) return false;
+      if (kindFilter === 'relay' && f.item_type !== 'relay') return false;
+      if (kindFilter === 'repo' && f.item_type !== 'repo') return false;
+      if (kindFilter === 'site' && !SITE_TYPES.has(f.item_type)) return false;
+      if (!q) return true;
+      const metaVendor = typeof f.meta?.vendor === 'string' ? f.meta.vendor : '';
+      const metaSummary = typeof f.meta?.summary === 'string' ? f.meta.summary : '';
+      const hay = normalizeSearch(
+        `${f.title} ${f.url} ${f.item_key} ${f.item_type} ${f.source_site} ${f.note ?? ''} ${itemFolder} ${metaVendor} ${metaSummary}`
+      );
+      return hay.includes(q);
+    });
+  }, [favorites, folderFilter, kindFilter, query]);
+
   const handleBatchExportToBookmarks = async () => {
     if (bookmarkSyncBusy) return;
     setBookmarkSyncBusy(true);
@@ -171,310 +265,110 @@ export const SavedFavoritesView: React.FC<SavedFavoritesViewProps> = ({
     }
   };
 
-  const counts = useMemo(() => {
-    let content = 0;
-    let site = 0;
-    let repo = 0;
-    for (const f of favorites) {
-      if (f.item_type === 'deal' || f.item_type === 'post') content += 1;
-      else if (f.item_type === 'site') site += 1;
-      else if (f.item_type === 'repo') repo += 1;
-    }
-    return { all: favorites.length, content, site, repo };
-  }, [favorites]);
+  const handleConfirmNewFolder = () => {
+    const clean = newFolderDraft.trim();
+    if (!clean) return;
+    onAddFolder?.(clean);
+    setFolderFilter(clean);
+    setNewFolderDraft('');
+    setNewFolderOpen(false);
+  };
 
-  const filtered = useMemo(() => {
-    const q = normalizeSearch(query);
-    return favorites.filter((f) => {
-      const isContent = f.item_type === 'deal' || f.item_type === 'post';
-      if (kindFilter === 'content' && !isContent) return false;
-      if (kindFilter === 'site' && f.item_type !== 'site') return false;
-      if (kindFilter === 'repo' && f.item_type !== 'repo') return false;
-      if (!q) return true;
-      const metaVendor = typeof f.meta?.vendor === 'string' ? f.meta.vendor : '';
-      const metaSummary = typeof f.meta?.summary === 'string' ? f.meta.summary : '';
-      const hay = normalizeSearch(
-        `${f.title} ${f.url} ${f.item_key} ${f.source_site} ${f.note ?? ''} ${metaVendor} ${metaSummary}`
-      );
-      return hay.includes(q);
-    });
-  }, [favorites, kindFilter, query]);
+  const handleExportJson = () => {
+    const payload = JSON.stringify(
+      {
+        exportedAt: new Date().toISOString(),
+        total: filtered.length,
+        items: filtered,
+      },
+      null,
+      2
+    );
+    const blob = new Blob([payload], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `laly-favorites-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const filterTabs: Array<{ key: SavedFilterKind; label: string; count: number }> = [
     { key: 'all', label: t(lang, 'favAllTab'), count: counts.all },
     { key: 'content', label: t(lang, 'favContentTab'), count: counts.content },
     { key: 'site', label: t(lang, 'favSitesTab'), count: counts.site },
+    { key: 'relay', label: lang === 'zh' ? '中转站' : 'Relays', count: counts.relay },
     { key: 'repo', label: t(lang, 'favReposTab'), count: counts.repo },
   ];
 
   return (
     <div className="flex flex-col h-full">
-      <div
-        className="shrink-0 border-b px-3 py-2 space-y-2"
-        style={{ background: 'var(--bg)', borderColor: 'var(--line)' }}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--muted)' }}>
-            <Cloud className="h-3.5 w-3.5" style={{ color: signedIn ? 'var(--accent)' : 'var(--muted)' }} />
-            <span>{signedIn ? t(lang, 'favSyncedCloud') : t(lang, 'favLocalGuest')}</span>
-          </div>
+      <SavedToolbar
+        lang={lang}
+        subTab={subTab}
+        favoritesCount={favorites.length}
+        claimsAndBadgesCount={todayClaims.length + permanentBadges.length}
+        signedIn={signedIn}
+        syncing={syncing}
+        quota={quota}
+        filteredCount={filtered.length}
+        bookmarkSyncBusy={bookmarkSyncBusy}
+        bookmarkSyncNotice={bookmarkSyncNotice}
+        folders={folders}
+        folderFilter={folderFilter}
+        folderCounts={folderCounts}
+        canAddFolder={Boolean(onAddFolder)}
+        newFolderOpen={newFolderOpen}
+        newFolderDraft={newFolderDraft}
+        filterTabs={filterTabs}
+        kindFilter={kindFilter}
+        query={query}
+        onSelectSubTab={setSubTab}
+        onExportJson={handleExportJson}
+        onBatchExportToBookmarks={() => void handleBatchExportToBookmarks()}
+        onSyncCloud={onSyncCloud}
+        onClearNotice={() => setBookmarkSyncNotice('')}
+        onSelectFolder={setFolderFilter}
+        onSetNewFolderOpen={setNewFolderOpen}
+        onChangeNewFolderDraft={setNewFolderDraft}
+        onConfirmNewFolder={handleConfirmNewFolder}
+        onSelectKindFilter={setKindFilter}
+        onChangeQuery={setQuery}
+      />
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="saved-export-bookmarks-btn"
-              disabled={bookmarkSyncBusy || filtered.length === 0}
-              onClick={() => void handleBatchExportToBookmarks()}
-              className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer hover:border-[var(--accent)] disabled:opacity-50 disabled:cursor-not-allowed"
-              style={{ background: 'var(--paper)', borderColor: 'var(--line)', color: 'var(--ink)' }}
-            >
-              <Bookmark className="h-3 w-3" style={{ color: 'var(--accent)' }} />
-              <span>{lang === 'zh' ? '同步到书签' : 'To Bookmarks'}</span>
-            </button>
-
-            {signedIn && (
-              <button
-                type="button"
-                disabled={syncing}
-                onClick={onSyncCloud}
-                className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium cursor-pointer disabled:opacity-50"
-                style={{ background: 'var(--paper)', borderColor: 'var(--line)', color: 'var(--accent)' }}
-              >
-                <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
-                <span>{syncing ? t(lang, 'favSyncing') : t(lang, 'favSyncBtn')}</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {bookmarkSyncNotice && (
-          <div
-            data-testid="saved-bookmark-sync-notice"
-            className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[11px] font-medium"
-            style={{ background: 'var(--soft)', color: 'var(--accent)' }}
-          >
-            <span className="min-w-0 flex-1">{bookmarkSyncNotice}</span>
-            <button
-              type="button"
-              onClick={() => setBookmarkSyncNotice('')}
-              className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded cursor-pointer"
-              aria-label="Close"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          </div>
-        )}
-
-        <div className="flex items-center gap-1 overflow-x-auto radar-scroll-x pb-0.5">
-          {filterTabs.map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setKindFilter(tab.key)}
-              className={`laly-chip ${kindFilter === tab.key ? 'active' : ''}`}
-            >
-              <span>{tab.label}</span>
-              <span className="tabular-nums opacity-75">{tab.count}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="relative">
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t(lang, 'quickPlaceholderSaved')}
-            className="h-6.5 w-full rounded-md border px-2 pr-6 text-[11.5px] outline-none"
-            style={{ background: 'var(--paper)', borderColor: 'var(--line)', color: 'var(--ink)' }}
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              aria-label={t(lang, 'clearSearch')}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
-              style={{ color: 'var(--muted)' }}
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+      {subTab === 'claims' ? (
+        <SavedClaimsSection
+          lang={lang}
+          todayClaims={todayClaims}
+          permanentBadges={permanentBadges}
+          onOpenCalendar={onOpenCalendar}
+          onTogglePermanent={onTogglePermanent}
+        />
+      ) : (
+        <div className="flex-1 overflow-y-auto radar-scroll p-3 pb-14 space-y-2">
+          {filtered.length === 0 ? (
+            <div className="p-8 text-center text-[12px]" style={{ color: 'var(--muted)' }}>
+              {t(lang, 'favEmpty')}
+            </div>
+          ) : (
+            filtered.map((fav) => (
+              <SavedFavoriteRow
+                key={fav.item_key}
+                lang={lang}
+                fav={fav}
+                folders={folders}
+                trendingMap={trendingMap}
+                navIconByHost={navIconByHost}
+                bookmarkedUrlSet={bookmarkedUrlSet}
+                bookmarkSyncBusy={bookmarkSyncBusy}
+                onChangeItemFolder={onChangeItemFolder}
+                onExportSingleToBookmark={(item, href) => void handleExportSingleToBookmark(item, href)}
+                onRemoveFavorite={onRemoveFavorite}
+              />
+            ))
           )}
         </div>
-      </div>
-
-      <div className="flex-1 overflow-y-auto radar-scroll p-3 pb-14 space-y-2">
-        {filtered.length === 0 ? (
-          <div className="p-8 text-center text-[12px]" style={{ color: 'var(--muted)' }}>
-            {t(lang, 'favEmpty')}
-          </div>
-        ) : (
-          filtered.map((fav) => {
-            const isRepo = fav.item_type === 'repo';
-            const isContent = fav.item_type === 'deal' || fav.item_type === 'post';
-            const repoFullName = isRepo
-              ? String(fav.meta?.full_name || fav.title || fav.item_key.replace(/^repo:/, ''))
-              : '';
-            const liveRepo = isRepo ? trendingMap.get(repoFullName.toLowerCase()) : undefined;
-            const href = fav.url || (isRepo ? `https://github.com/${repoFullName}` : '');
-            const metaVendor = typeof fav.meta?.vendor === 'string' ? fav.meta.vendor : '';
-            const metaSummary = typeof fav.meta?.summary === 'string' ? fav.meta.summary : '';
-            const metaSourceTab =
-              typeof fav.meta?.source_tab === 'string' ? (fav.meta.source_tab as MainTabId) : null;
-            const metaBadges = Array.isArray(fav.meta?.badges)
-              ? fav.meta.badges.map((b) => String(b)).filter(Boolean).slice(0, 3)
-              : [];
-            const sourceLabel =
-              metaSourceTab && MAIN_TAB_LABELS[lang][metaSourceTab]
-                ? MAIN_TAB_LABELS[lang][metaSourceTab]
-                : isContent
-                  ? t(lang, 'favContentTab')
-                  : t(lang, 'favSitesTab');
-
-            const displayTitle = fav.title || repoFullName || fav.item_key;
-            const showMetaVendor = shouldDisplayVendorBadge(metaVendor, displayTitle);
-
-            return (
-              <article
-                key={fav.item_key}
-                className="min-w-0 overflow-hidden rounded-xl border p-2.5 flex items-start justify-between gap-2"
-                style={{ background: 'var(--paper)', borderColor: 'var(--line)' }}
-              >
-                <div className="flex items-start gap-2 min-w-0 flex-1">
-                  {isContent ? (
-                    <VendorMedal
-                      vendor={metaVendor || fav.title}
-                      title={fav.title}
-                      url={href}
-                      navIconByHost={navIconByHost}
-                      variant="plain"
-                      size="sm"
-                      className="mt-0.5"
-                    />
-                  ) : (
-                    <span
-                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[11px] font-bold"
-                      style={{ background: 'var(--soft)', color: 'var(--accent)' }}
-                    >
-                      {isRepo ? <Star className="h-3.5 w-3.5 fill-current" /> : formatVendorInitial(fav.title || fav.item_key)}
-                    </span>
-                  )}
-
-                  <div className="min-w-0 flex-1">
-                    {href ? (
-                      <a
-                        href={href}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          openExternalUrl(href);
-                        }}
-                        className="group inline-flex items-start gap-1 text-[12.5px] font-semibold leading-snug hover:underline min-w-0"
-                        style={{ color: 'var(--ink)' }}
-                      >
-                        <span className="break-words">{fav.title || repoFullName || fav.item_key}</span>
-                        <ExternalLink className="mt-0.5 h-3 w-3 shrink-0 opacity-60 group-hover:opacity-100" style={{ color: 'var(--accent)' }} />
-                      </a>
-                    ) : (
-                      <div className="text-[12.5px] font-semibold break-words">{fav.title || fav.item_key}</div>
-                    )}
-
-                    <div className="mt-1 min-w-0 flex flex-wrap items-center gap-1">
-                      <span className="laly-badge laly-badge-accent">
-                        {isRepo ? 'GitHub' : sourceLabel}
-                      </span>
-                      {showMetaVendor && metaVendor && (
-                        <span className="laly-badge laly-badge-muted font-semibold" title={metaVendor}>
-                          <span className="min-w-0 truncate">{metaVendor}</span>
-                        </span>
-                      )}
-                      {metaBadges.map((b, i) => (
-                        <span key={`${fav.item_key}:b:${i}`} className="laly-badge laly-badge-muted" title={b}>
-                          <span className="min-w-0 truncate">{b}</span>
-                        </span>
-                      ))}
-                      {isRepo && (
-                        <span className={`laly-badge ${liveRepo ? 'laly-badge-accent' : 'laly-badge-muted'}`}>
-                          {liveRepo ? t(lang, 'siteTrackedBadge') : t(lang, 'siteUntrackedBadge')}
-                        </span>
-                      )}
-                      {liveRepo && (
-                        <>
-                          <span className="laly-badge laly-badge-warn tabular-nums">
-                            ★ {formatStarsCount(liveRepo.stars)}
-                          </span>
-                          {liveRepo.delta24h !== null && liveRepo.delta24h !== 0 && (
-                            <span className="laly-badge laly-badge-accent tabular-nums">
-                              <TrendingUp className="h-2.5 w-2.5" />
-                              24h {liveRepo.delta24h > 0 ? `+${liveRepo.delta24h}` : liveRepo.delta24h}
-                            </span>
-                          )}
-                        </>
-                      )}
-                      {!isRepo && !isContent && (
-                        <span className="truncate text-[10.5px]" style={{ color: 'var(--muted)' }}>
-                          {fav.item_key.replace(/^site:/, '')}
-                        </span>
-                      )}
-                    </div>
-
-                    {metaSummary && (
-                      <p className="mt-1 line-clamp-2 text-[11px] leading-snug" style={{ color: 'var(--muted)' }}>
-                        {metaSummary}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-1">
-                  {safeUrl(href) && (() => {
-                    const normalizedHref = normalizeUrlForBookmarkMatch(safeUrl(href));
-                    const isAlreadyBookmarked = Boolean(normalizedHref && bookmarkedUrlSet.has(normalizedHref));
-                    return (
-                      <button
-                        type="button"
-                        data-testid={`saved-item-to-bookmark-${fav.item_key}`}
-                        disabled={bookmarkSyncBusy}
-                        onClick={() => void handleExportSingleToBookmark(fav, safeUrl(href))}
-                        title={
-                          isAlreadyBookmarked
-                            ? lang === 'zh'
-                              ? '已在 Chrome 书签中'
-                              : 'Already in Chrome Bookmarks'
-                            : lang === 'zh'
-                              ? '推送到 Chrome 书签「Laly 收藏」'
-                              : 'Push to Chrome Bookmarks'
-                        }
-                        aria-label={lang === 'zh' ? '推送到 Chrome 书签' : 'Push to Chrome Bookmarks'}
-                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border cursor-pointer hover:border-[var(--accent)] disabled:opacity-50"
-                        style={{
-                          borderColor: isAlreadyBookmarked ? 'var(--accent)' : 'var(--line)',
-                          background: isAlreadyBookmarked ? 'var(--soft)' : 'var(--bg)',
-                          color: isAlreadyBookmarked ? 'var(--accent)' : 'var(--muted)',
-                        }}
-                      >
-                        {isAlreadyBookmarked ? (
-                          <Check className="h-3 w-3" />
-                        ) : (
-                          <Bookmark className="h-3 w-3" />
-                        )}
-                      </button>
-                    );
-                  })()}
-                  <button
-                    type="button"
-                    onClick={() => onRemoveFavorite(fav)}
-                    title={t(lang, 'favoriteRemove')}
-                    aria-label={t(lang, 'favoriteRemove')}
-                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border cursor-pointer hover:border-[var(--danger-fg)]"
-                    style={{ borderColor: 'var(--line)', background: 'var(--bg)', color: 'var(--muted)' }}
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </div>
-              </article>
-            );
-          })
-        )}
-      </div>
+      )}
     </div>
   );
 };

@@ -12,8 +12,29 @@ import {
   playWoodenFishSound,
 } from '../src/features/mini-games/sound';
 import { ForgeGame } from '../src/features/mini-games/ForgeGame';
+import { GameMallView } from '../src/features/mini-games/GameMallView';
 import { GoldMinesGame } from '../src/features/mini-games/GoldMinesGame';
 import { WoodenFishGame } from '../src/features/mini-games/WoodenFishGame';
+import {
+  DEFAULT_GAME_WALLET,
+  GAME_WALLET_STORAGE_KEY,
+  MERIT_PER_POINT,
+  addUnconvertedMerit,
+  buyMalletUpgrade,
+  buyProtectionTicket,
+  buyWeaponBlank,
+  buyWoodfishUpgrade,
+  canClaimDailyFreeBasicTickets,
+  claimDailyFreeBasicTickets,
+  computeForgeSellValue,
+  computeWoodfishTapMerit,
+  convertMeritToPoints,
+  depositPointsToChips,
+  repayMinesDebt,
+  sanitizeGameWallet,
+  sellForgedWeapon,
+  withdrawChipsToPoints,
+} from '../src/features/mini-games/gameEconomy';
 import {
   DEFAULT_GOLD_MINES_STATE,
   DEFAULT_MINES_CHIPS,
@@ -71,8 +92,11 @@ import {
   resetWoodenFishStats,
   sanitizeWoodenFishState,
   saveWoodenFishState,
+  stopWoodenFishAutoInStorage,
 } from '../src/features/mini-games/woodenFishEngine';
-import { storageRemove } from '../src/lib/cache';
+import { ErrorBoundary } from '../src/components/ErrorBoundary';
+import { isChunkLoadError } from '../src/lib/lazyWithRetry';
+import { storageGet, storageRemove, storageSet } from '../src/lib/cache';
 
 describe('woodenFishEngine — standalone tap, combo, midnight rollover & persistence', () => {
   beforeEach(async () => {
@@ -162,12 +186,50 @@ describe('woodenFishEngine — standalone tap, combo, midnight rollover & persis
     expect(loaded.tone).toBe('cyber');
     expect(loaded.skin).toBe('cyber');
   });
+
+  it('never persists or auto-resumes autoEnabled across reload or channel disable', async () => {
+    const sanitized = sanitizeWoodenFishState(
+      { autoEnabled: true, autoSpeed: 'fast', totalCount: 42, tone: 'deep', skin: 'jade' },
+      getLocalDateKey()
+    );
+    expect(sanitized.autoEnabled).toBe(false);
+    expect(sanitized.autoSpeed).toBe('fast');
+    expect(sanitized.totalCount).toBe(42);
+    expect(sanitized.tone).toBe('deep');
+    expect(sanitized.skin).toBe('jade');
+
+    await saveWoodenFishState({
+      ...DEFAULT_WOODEN_FISH_STATE,
+      autoEnabled: true,
+      autoSpeed: 'fast',
+      totalCount: 15,
+    });
+    const rawSaved = await storageGet<Record<string, unknown>>('laly_radar_game_wooden_fish_v1');
+    expect(rawSaved?.autoEnabled).toBe(false);
+
+    const loaded = await loadWoodenFishState();
+    expect(loaded.autoEnabled).toBe(false);
+    expect(loaded.autoSpeed).toBe('fast');
+    expect(loaded.totalCount).toBe(15);
+
+    // Legacy stored autoEnabled: true is explicitly cleared when channel is disabled
+    await storageSet('laly_radar_game_wooden_fish_v1', {
+      ...DEFAULT_WOODEN_FISH_STATE,
+      autoEnabled: true,
+      autoSpeed: 'fast',
+      totalCount: 99,
+    });
+    await stopWoodenFishAutoInStorage();
+    const afterStop = await storageGet<Record<string, unknown>>('laly_radar_game_wooden_fish_v1');
+    expect(afterStop?.autoEnabled).toBe(false);
+    expect(afterStop?.totalCount).toBe(99);
+  });
 });
 
 describe('forgeEngine — +0..+15 tier rules, protection tickets & fodder isolation', () => {
   it('guarantees +0 -> +6, downgrades on +7..+10 fail, and handles shatter vs protection at +11..+15', () => {
     let state = { ...DEFAULT_FORGE_STATE };
-    expect(FORGE_WEAPONS.length).toBe(5);
+    expect(FORGE_WEAPONS.length).toBe(6);
 
     // +0..+5 are 100% success even when rng returns 0.999
     for (let i = 0; i < 6; i += 1) {
@@ -246,7 +308,7 @@ describe('forgeEngine — +0..+15 tier rules, protection tickets & fodder isolat
       protectionTickets: 999,
       logs: [{ bad: true }],
     });
-    expect(sanitizedCorrupt.weaponId).toBe('starfall');
+    expect(sanitizedCorrupt.weaponId).toBe('wooden-sword');
     expect(sanitizedCorrupt.level).toBe(MAX_FORGE_LEVEL);
     expect(sanitizedCorrupt.protectionTickets).toBe(MAX_PROTECTION_TICKETS);
     expect(sanitizedCorrupt.logs).toEqual([]);
@@ -461,6 +523,142 @@ describe('MiniGames SSR smoke render', () => {
     expect(minesHtml).toContain('data-testid="mines-level-badge"');
     expect(minesHtml).toContain('data-testid="mines-lock-btn"');
     expect(minesHtml).toContain('data-testid="mines-start-btn"');
+    expect(minesHtml).not.toContain('data-testid="mines-reset-btn"');
+    expect(minesHtml).not.toContain('data-testid="mines-bailout-btn"');
+
+    const mallZh = renderToStaticMarkup(React.createElement(GameMallView, { lang: 'zh' }));
+    expect(mallZh).toContain('data-testid="game-mall-view"');
+    expect(mallZh).toContain('data-testid="mall-points-balance"');
+    expect(mallZh).toContain('data-testid="mall-convert-merit-btn"');
+
+    const mallEn = renderToStaticMarkup(React.createElement(GameMallView, { lang: 'en' }));
+    expect(mallEn).toContain('Convert Woodfish Merit');
+  });
+});
+
+describe('gameEconomy — unified points, woodfish/mallet, forge blanks/tickets, mines chips & debt', () => {
+  afterEach(async () => {
+    await storageRemove(GAME_WALLET_STORAGE_KEY);
+  });
+
+  it('computes woodfish + mallet crit merit and converts uncapped 100:1 with remainder kept', () => {
+    expect(computeWoodfishTapMerit(1, 1, () => 0)).toEqual({
+      merit: 1,
+      isCrit: false,
+      baseMerit: 1,
+      multiplier: 1,
+    });
+    expect(computeWoodfishTapMerit(5, 5, () => 0.05)).toEqual({
+      merit: 64,
+      isCrit: true,
+      baseMerit: 16,
+      multiplier: 4,
+    });
+    expect(computeWoodfishTapMerit(5, 5, () => 0.99)).toEqual({
+      merit: 16,
+      isCrit: false,
+      baseMerit: 16,
+      multiplier: 1,
+    });
+
+    const withMerit = addUnconvertedMerit({ ...DEFAULT_GAME_WALLET }, 555 + MERIT_PER_POINT * 20);
+    const conv = convertMeritToPoints(withMerit);
+    expect(conv.pointsGained).toBe(25);
+    expect(conv.consumedMerit).toBe(2500);
+    expect(conv.nextWallet.points).toBe(25);
+    expect(conv.nextWallet.unconvertedMerit).toBe(55);
+  });
+
+  it('enforces sequential woodfish/mallet upgrades and insufficient points guards', () => {
+    const poor = { ...DEFAULT_GAME_WALLET, points: 250 };
+    expect(buyWoodfishUpgrade(poor, 2).ok).toBe(false);
+    expect(buyMalletUpgrade(poor, 3).reason).toBe('require_sequential_upgrade');
+
+    const m2 = buyMalletUpgrade(poor, 2);
+    expect(m2.ok).toBe(true);
+    expect(m2.nextWallet.malletLevel).toBe(2);
+    expect(m2.nextWallet.points).toBe(50);
+
+    const richWf = buyWoodfishUpgrade({ ...m2.nextWallet, points: 300 }, 2);
+    expect(richWf.ok).toBe(true);
+    expect(richWf.nextWallet.woodfishLevel).toBe(2);
+    expect(richWf.nextWallet.points).toBe(0);
+  });
+
+  it('appraises wooden-sword (+10) vs paid blanks (+9), resets anvil on sale, and gates daily free basic tickets', () => {
+    // Starter wooden-sword blocks +0..+9, yields 36 at +10
+    expect(computeForgeSellValue('wooden-sword', 9)).toBe(0);
+    expect(computeForgeSellValue('wooden-sword', 10)).toBe(36);
+    // Paid blanks block +6/+8 farming, pay from +9 upward
+    expect(computeForgeSellValue('starfall', 8)).toBe(0);
+    expect(computeForgeSellValue('starfall', 9)).toBe(160);
+    expect(computeForgeSellValue('frostmourne', 10)).toBe(11520);
+
+    let wallet = sanitizeGameWallet({ points: 1000, dailyBasicClaimDate: '' });
+    const bought = buyWeaponBlank(wallet, 'starfall', 1);
+    expect(bought.ok).toBe(true);
+    expect(bought.nextWallet.points).toBe(850);
+    expect(bought.nextWallet.weaponBlanks.starfall).toBe(1);
+
+    const sold = sellForgedWeapon(bought.nextWallet, {
+      ...DEFAULT_FORGE_STATE,
+      weaponId: 'starfall',
+      level: 10,
+    });
+    expect(sold.ok).toBe(true);
+    expect(sold.pointsGained).toBe(240);
+    expect(sold.nextWallet.points).toBe(1090);
+    expect(sold.nextForge.weaponId).toBe('wooden-sword');
+    expect(sold.nextForge.level).toBe(0);
+
+    // Daily +2 free basic tickets claim idempotency across local date
+    expect(canClaimDailyFreeBasicTickets(sold.nextWallet, '2026-12-02')).toBe(true);
+    const claim1 = claimDailyFreeBasicTickets(sold.nextWallet, '2026-12-02');
+    expect(claim1.ok).toBe(true);
+    expect(claim1.granted).toBe(2);
+    expect(claim1.nextWallet.tickets.basic).toBe(4);
+    expect(canClaimDailyFreeBasicTickets(claim1.nextWallet, '2026-12-02')).toBe(false);
+    expect(claimDailyFreeBasicTickets(claim1.nextWallet, '2026-12-03').granted).toBe(2);
+
+    const advTicket = buyProtectionTicket(claim1.nextWallet, 'advanced', 1);
+    expect(advTicket.ok).toBe(false);
+    const advTicketOk = buyProtectionTicket({ ...claim1.nextWallet, points: 2000 }, 'advanced', 1);
+    expect(advTicketOk.ok).toBe(true);
+    expect(advTicketOk.nextWallet.tickets.advanced).toBe(1);
+    expect(advTicketOk.nextWallet.points).toBe(500);
+  });
+
+  it('handles Mines 1:1 deposit/withdraw, locks withdrawal in debt, repays 1:1, and locks start at -2000', () => {
+    const baseMines = { ...DEFAULT_GOLD_MINES_STATE, chips: 1000, phase: 'idle' as const };
+    const w0 = { ...DEFAULT_GAME_WALLET, points: 500 };
+
+    // Deposit + withdraw in positive state
+    const dep = depositPointsToChips(w0, baseMines, 500);
+    expect(dep.ok).toBe(true);
+    expect(dep.nextWallet.points).toBe(0);
+    expect(dep.nextMines.chips).toBe(1500);
+    expect(dep.nextMines.level).toBe(2);
+
+    const wd = withdrawChipsToPoints(dep.nextWallet, dep.nextMines, 500);
+    expect(wd.ok).toBe(true);
+    expect(wd.nextWallet.points).toBe(500);
+    expect(wd.nextMines.chips).toBe(1000);
+
+    // Debt state locks withdrawal & deposit, supports 1:1 repay
+    const debtMines = { ...DEFAULT_GOLD_MINES_STATE, chips: -600, phase: 'idle' as const };
+    expect(withdrawChipsToPoints(w0, debtMines, 100).ok).toBe(false);
+    expect(depositPointsToChips(w0, debtMines, 100).ok).toBe(false);
+
+    const rep = repayMinesDebt(w0, debtMines, 500);
+    expect(rep.ok).toBe(true);
+    expect(rep.repaid).toBe(500);
+    expect(rep.nextWallet.points).toBe(0);
+    expect(rep.nextMines.chips).toBe(-100);
+
+    // Credit-limit lock at <= -2000 prevents starting rounds
+    const maxDebtMines = { ...DEFAULT_GOLD_MINES_STATE, chips: -2000, phase: 'idle' as const };
+    const blocked = startMinesRound(maxDebtMines, 360);
+    expect(blocked).toBe(maxDebtMines);
   });
 });
 
@@ -835,15 +1033,7 @@ describe('sound.ts — modal acoustic wooden fish synthesis & cleanup', () => {
   });
 
   function installFakeAudioContext() {
-    const contexts: Array<{
-      currentTime: number;
-      closed: boolean;
-      buffersCreated: number;
-      delaysCreated: number;
-      oscs: Array<{ setAt: number; rampTo: number; type: string; stopAt: number }>;
-      filters: Array<{ type: string; freq: number }>;
-      bufferStops: number[];
-    }> = [];
+    const contexts: FakeAudioContext[] = [];
 
     class FakeAudioContext {
       state = 'running';
@@ -853,12 +1043,20 @@ describe('sound.ts — modal acoustic wooden fish synthesis & cleanup', () => {
       closed = false;
       buffersCreated = 0;
       delaysCreated = 0;
+      gainsCreated = 0;
       oscs: Array<{ setAt: number; rampTo: number; type: string; stopAt: number }> = [];
       filters: Array<{ type: string; freq: number }> = [];
       bufferStops: number[] = [];
+      createdNodes: Array<{ disconnect: ReturnType<typeof vi.fn> }> = [];
+      transientSources: Array<{ onended: (() => void) | null }> = [];
 
       constructor() {
         contexts.push(this);
+      }
+      private track<T extends object>(node: T): T & { disconnect: ReturnType<typeof vi.fn> } {
+        const tracked = Object.assign(node, { disconnect: vi.fn() });
+        this.createdNodes.push(tracked);
+        return tracked;
       }
       resume() {
         return Promise.resolve();
@@ -877,19 +1075,20 @@ describe('sound.ts — modal acoustic wooden fish synthesis & cleanup', () => {
         };
       }
       createGain() {
-        return {
+        this.gainsCreated += 1;
+        return this.track({
           gain: {
             setValueAtTime: vi.fn(),
             linearRampToValueAtTime: vi.fn(),
             exponentialRampToValueAtTime: vi.fn(),
           },
           connect: vi.fn(),
-        };
+        });
       }
       createBiquadFilter() {
         const rec = { type: 'lowpass', freq: 0 };
         this.filters.push(rec);
-        const node = {
+        const node = this.track({
           get type() {
             return rec.type;
           },
@@ -903,20 +1102,21 @@ describe('sound.ts — modal acoustic wooden fish synthesis & cleanup', () => {
           },
           Q: { setValueAtTime: vi.fn() },
           connect: vi.fn(),
-        };
+        });
         return node;
       }
       createDelay() {
         this.delaysCreated += 1;
-        return {
+        return this.track({
           delayTime: { setValueAtTime: vi.fn() },
           connect: vi.fn(),
-        };
+        });
       }
       createOscillator() {
         const rec = { setAt: 0, rampTo: 0, type: 'sine', stopAt: 0 };
         this.oscs.push(rec);
-        return {
+        const node = this.track({
+          onended: null as (() => void) | null,
           get type() {
             return rec.type;
           },
@@ -936,18 +1136,23 @@ describe('sound.ts — modal acoustic wooden fish synthesis & cleanup', () => {
           stop: (when = 0) => {
             rec.stopAt = when;
           },
-        };
+        });
+        this.transientSources.push(node);
+        return node;
       }
       createBufferSource() {
         const stops = this.bufferStops;
-        return {
+        const node = this.track({
+          onended: null as (() => void) | null,
           buffer: null as unknown,
           connect: vi.fn(),
           start: vi.fn(),
           stop: (when = 0) => {
             stops.push(when);
           },
-        };
+        });
+        this.transientSources.push(node);
+        return node;
       }
     }
 
@@ -989,6 +1194,32 @@ describe('sound.ts — modal acoustic wooden fish synthesis & cleanup', () => {
     playWoodenFishSound('crisp');
     expect(contexts).toHaveLength(2);
     expect(contexts[1].buffersCreated).toBe(1);
+    closeGameAudio();
+  });
+
+  it('reuses O(1) output bus across 50 strikes and disconnects all transient & bus nodes on finish/close', () => {
+    const contexts = installFakeAudioContext();
+
+    for (let i = 0; i < 50; i += 1) {
+      playWoodenFishSound('crisp', { offsetRatio: 0.2 });
+    }
+
+    expect(contexts).toHaveLength(1);
+    const ctx = contexts[0];
+    // Output bus (1 strikeBus + 2 lowpass filters + 1 delay + 1 reflGain) created ONCE across 50 strikes
+    expect(ctx.delaysCreated).toBe(1);
+    expect(ctx.filters.filter((f) => f.type === 'lowpass')).toHaveLength(2);
+
+    // Triggering onended on every transient source disconnects all transient oscillators/buffers/gains/bandpasses
+    for (const src of ctx.transientSources) {
+      expect(typeof src.onended).toBe('function');
+      src.onended?.();
+    }
+    closeGameAudio();
+    expect(ctx.closed).toBe(true);
+    for (const node of ctx.createdNodes) {
+      expect(node.disconnect).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('scales forge success pitch across consecutive streaks & level thresholds, and keeps shatter short', () => {
@@ -1052,5 +1283,49 @@ describe('sound.ts — modal acoustic wooden fish synthesis & cleanup', () => {
     playMinesCashoutSound(2.5);
     playMinesBoomSound();
     expect(ctx.oscs.length).toBeGreaterThan(beforeMines + 10);
+  });
+
+  it('skips creating AudioContext or oscillators for auto-taps when context is missing or suspended', () => {
+    const contexts = installFakeAudioContext();
+
+    // Auto-tap before any user gesture must not allocate an AudioContext or oscillators
+    playWoodenFishSound('crisp', { isAuto: true });
+    expect(contexts).toHaveLength(0);
+
+    // Unlock via gesture, then simulate suspended context -> still skips scheduling nodes
+    playWoodenFishSound('crisp', { isAuto: false });
+    expect(contexts).toHaveLength(1);
+    const ctx = contexts[0];
+    const oscBefore = ctx.oscs.length;
+
+    ctx.state = 'suspended';
+    playWoodenFishSound('crisp', { isAuto: true });
+    playWoodenFishSound('crisp', { isAuto: false });
+    expect(ctx.oscs.length).toBe(oscBefore);
+  });
+});
+
+describe('ErrorBoundary & lazyWithRetry — zero blank-screen recovery', () => {
+  it('detects dynamic chunk load errors and renders recoverable fallback UI', () => {
+    expect(isChunkLoadError(new TypeError('Failed to fetch dynamically imported module: assets/GoldMinesGame-123.js'))).toBe(true);
+    expect(isChunkLoadError(new Error('Normal runtime bug'))).toBe(false);
+
+    const err = new TypeError('Failed to fetch dynamically imported module');
+    const derived = ErrorBoundary.getDerivedStateFromError(err);
+    expect(derived.hasError).toBe(true);
+    expect(derived.error).toBe(err);
+
+    const boundary = new ErrorBoundary({
+      lang: 'zh',
+      scope: 'view',
+      resetKey: 'gold-mines',
+      children: React.createElement('div', null, 'OK'),
+    });
+    boundary.state = derived;
+    const html = renderToStaticMarkup(boundary.render() as React.ReactElement);
+    expect(html).toContain('data-testid="error-boundary-fallback"');
+    expect(html).toContain('data-testid="error-boundary-retry"');
+    expect(html).toContain('data-testid="error-boundary-reload"');
+    expect(html).toContain('当前视图加载异常');
   });
 });

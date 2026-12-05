@@ -1,5 +1,5 @@
 import { storageGet, storageSet } from '../../lib/cache';
-import { extractTabHostname, isRestrictedTabUrl } from '../browser-tools';
+import { extractTabHostname, isRestrictedTabUrl } from '../browser-tools/activity';
 import type {
   StashedTabItem,
   StashGroup,
@@ -13,6 +13,7 @@ export const TAB_STASH_PREFS_STORAGE_KEY = 'laly_radar_tab_stash_prefs_v1';
 export const DEFAULT_TAB_STASH_PREFS: TabStashPrefs = {
   removeOnRestore: true,
   dedupeOnStash: true,
+  stashMode: 'hibernate',
 };
 
 export class StashStorageError extends Error {
@@ -114,6 +115,10 @@ export function sanitizeTabStashPrefs(raw: unknown): TabStashPrefs {
       typeof obj.dedupeOnStash === 'boolean'
         ? obj.dedupeOnStash
         : DEFAULT_TAB_STASH_PREFS.dedupeOnStash,
+    stashMode:
+      obj.stashMode === 'hibernate' || obj.stashMode === 'close'
+        ? obj.stashMode
+        : DEFAULT_TAB_STASH_PREFS.stashMode,
   };
 }
 
@@ -159,6 +164,15 @@ function sanitizeStashedItem(
   };
   if (favIconUrl) {
     item.favIconUrl = favIconUrl;
+  }
+  const liveTabId =
+    typeof obj.liveTabId === 'number' && Number.isInteger(obj.liveTabId) && obj.liveTabId > 0
+      ? obj.liveTabId
+      : undefined;
+  const hibernated = Boolean(obj.hibernated && liveTabId !== undefined);
+  if (liveTabId !== undefined && hibernated) {
+    item.liveTabId = liveTabId;
+    item.hibernated = true;
   }
   return item;
 }
@@ -215,12 +229,22 @@ export function sanitizeStashGroup(
         ? obj.title
         : '';
 
+  const hasHibernatedItem = tabs.some((t) => Boolean(t.hibernated && t.liveTabId));
+  const chromeGroupId =
+    typeof obj.chromeGroupId === 'number' &&
+    Number.isInteger(obj.chromeGroupId) &&
+    obj.chromeGroupId >= 0
+      ? obj.chromeGroupId
+      : undefined;
+
   return {
     id,
     name: rawName.trim(),
     createdAt,
     locked: Boolean(obj.locked),
     tabs,
+    ...(hasHibernatedItem ? { hibernated: true } : {}),
+    ...(hasHibernatedItem && chromeGroupId !== undefined ? { chromeGroupId } : {}),
   };
 }
 

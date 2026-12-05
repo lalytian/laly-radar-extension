@@ -100,7 +100,7 @@ export function sanitizeWoodenFishState(
     customText: normalizeWoodenFishCustomText(obj.customText),
     tone,
     skin,
-    autoEnabled: typeof obj.autoEnabled === 'boolean' ? obj.autoEnabled : false,
+    autoEnabled: false,
     autoSpeed,
     muted: typeof obj.muted === 'boolean' ? obj.muted : false,
   };
@@ -148,5 +148,15 @@ export async function loadWoodenFishState(now = Date.now()): Promise<WoodenFishS
 }
 
 export async function saveWoodenFishState(state: WoodenFishState): Promise<void> {
-  await storageSet(WOODEN_FISH_STORAGE_KEY, state);
+  // Never persist an active auto-tap loop across view unmounts, channel closes, or reloads.
+  const toPersist: WoodenFishState = state.autoEnabled ? { ...state, autoEnabled: false } : state;
+  await storageSet(WOODEN_FISH_STORAGE_KEY, toPersist);
+}
+
+/** Ensure any stored Wooden Fish auto-tap flag is cleared when the channel is disabled. */
+export async function stopWoodenFishAutoInStorage(): Promise<void> {
+  const saved = await storageGet<Record<string, unknown>>(WOODEN_FISH_STORAGE_KEY);
+  if (saved && typeof saved === 'object' && saved.autoEnabled === true) {
+    await storageSet(WOODEN_FISH_STORAGE_KEY, { ...saved, autoEnabled: false });
+  }
 }

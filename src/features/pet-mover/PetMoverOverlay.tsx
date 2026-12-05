@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react';
 import { Inbox, Package } from 'lucide-react';
 import type { Lang } from '../../types/radar';
-import { PetContextMenu } from './PetContextMenu';
+import { PetContextMenu, type PetChannelActionId } from './PetContextMenu';
 import { PetSprite } from './PetSprite';
-import { triggerPetNotify, triggerPetTask } from './petBus';
+import { triggerPetCelebrate, triggerPetStunt, triggerPetTask } from './petBus';
 import {
   DEFAULT_PET_PREFS,
   isValidPetAccessory,
@@ -13,22 +13,42 @@ import {
   savePetPrefs,
   type PetAccessoryId,
   type PetPrefs,
+  type PetStuntKind,
   type PetThemeId,
 } from './types';
 import { LADDER_WIDTH, usePetPhysics } from './usePetPhysics';
 import { usePetVfxCanvas } from './usePetVfxCanvas';
 
+const STUNT_CYCLE: readonly PetStuntKind[] = ['backflip', 'jelly', 'roll'];
+
 interface PetMoverOverlayProps {
   lang: Lang;
+  enabledTabs?: readonly string[];
+  unreadNotifCount?: number;
   onDisable?: () => void;
+  onRefreshCurrent?: () => void;
+  onOpenNotifications?: () => void;
+  onChannelAction?: (action: PetChannelActionId, targetTab?: string) => void;
+  onNoticeClick?: (notice: { targetTab?: string; notifIds?: string[] }) => void;
 }
 
-export const PetMoverOverlay: React.FC<PetMoverOverlayProps> = React.memo(({ lang, onDisable }) => {
+export const PetMoverOverlay: React.FC<PetMoverOverlayProps> = React.memo(
+  ({
+    lang,
+    enabledTabs = [],
+    unreadNotifCount = 0,
+    onDisable,
+    onRefreshCurrent,
+    onOpenNotifications,
+    onChannelAction,
+    onNoticeClick,
+  }) => {
   const renderCountRef = useRef<number>(0);
   renderCountRef.current += 1;
   const [prefs, setPrefs] = useState<PetPrefs>(() => ({ ...DEFAULT_PET_PREFS, enabled: true }));
   const [prefsReady, setPrefsReady] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const stuntIdxRef = useRef(0);
 
   const hitboxRef = useRef<HTMLDivElement | null>(null);
   const dragSessionRef = useRef<{
@@ -118,17 +138,33 @@ export const PetMoverOverlay: React.FC<PetMoverOverlayProps> = React.memo(({ lan
     return ys;
   }, [snapshot.ladderTopY]);
 
-  const handleTestHaul = useCallback(() => {
-    triggerPetTask({ trips: 1 });
-  }, []);
-
-  const handleTestNotice = useCallback(() => {
-    triggerPetNotify({
-      title: lang === 'zh' ? '收到一条新快讯通知' : 'New deal alert arrived',
-      body: lang === 'zh' ? '史莱姆正在为你搬运入库…' : 'Slime is moving it to Archive…',
+  const handleScanCurrent = useCallback(() => {
+    onRefreshCurrent?.();
+    triggerPetTask({
+      trips: 1,
+      jumpStyle: 'leap_right',
+      label: lang === 'zh' ? '巡检刷新' : 'Feed Scan',
       fileType: 'msg',
-      triggerHaul: true,
     });
+  }, [lang, onRefreshCurrent]);
+
+  const handlePlayStunt = useCallback(() => {
+    const kind = STUNT_CYCLE[stuntIdxRef.current % STUNT_CYCLE.length];
+    stuntIdxRef.current += 1;
+    triggerPetStunt(kind);
+    triggerPetCelebrate(
+      lang === 'zh'
+        ? kind === 'backflip'
+          ? '后空翻!'
+          : kind === 'jelly'
+            ? 'QQ 弹!'
+            : '打个滚!'
+        : kind === 'backflip'
+          ? 'Flip!'
+          : kind === 'jelly'
+            ? 'Boing!'
+            : 'Roll!'
+    );
   }, [lang]);
 
   const clearDragSession = useCallback(() => {
@@ -350,7 +386,14 @@ export const PetMoverOverlay: React.FC<PetMoverOverlayProps> = React.memo(({ lan
             <motion.button
               type="button"
               data-testid="pet-notify-bubble"
-              onClick={dismissNotice}
+              onClick={() => {
+                const targetTab = snapshot.activeNotice?.targetTab;
+                const notifIds = snapshot.activeNotice?.notifIds;
+                dismissNotice();
+                if (targetTab || (notifIds && notifIds.length > 0)) {
+                  onNoticeClick?.({ targetTab, notifIds });
+                }
+              }}
               initial={{ opacity: 0, y: 6, scale: 0.92 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               className="pointer-events-auto fixed max-w-[200px] rounded-xl border px-2.5 py-1.5 text-left shadow-md cursor-pointer"
@@ -440,9 +483,13 @@ export const PetMoverOverlay: React.FC<PetMoverOverlayProps> = React.memo(({ lan
               lang={lang}
               prefs={prefs}
               deliveredCount={snapshot.deliveredCount}
+              enabledTabs={enabledTabs}
+              unreadNotifCount={unreadNotifCount}
               onClose={() => setMenuOpen(false)}
-              onTestHaul={handleTestHaul}
-              onTestNotice={handleTestNotice}
+              onTestHaul={handleScanCurrent}
+              onPlayStunt={handlePlayStunt}
+              onOpenNotifications={onOpenNotifications}
+              onChannelAction={onChannelAction}
               onFeedSnack={() => handleFeedSnack()}
               onTogglePause={() => updatePrefs({ paused: !prefs.paused })}
               onToggleMute={() => updatePrefs({ muted: !prefs.muted })}

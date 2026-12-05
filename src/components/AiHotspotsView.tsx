@@ -22,6 +22,7 @@ import {
 } from '../adapters/aiHotspots';
 import { formatRelativeTime, openExternalUrl } from '../lib/format';
 import { t } from '../lib/i18n';
+import { InlineCardTranslateBlock } from '../features/translate/CardTranslateControl';
 import type { Lang } from '../types/radar';
 
 export interface AiHotspotsViewProps {
@@ -355,6 +356,17 @@ export const AiHotspotsView: React.FC<AiHotspotsViewProps> = ({
                       {t(lang, 'aiHotspotsRecent2h')} {item.recent2h}
                     </span>
                   )}
+                </div>
+
+                <div className="pl-4.5">
+                  <InlineCardTranslateBlock
+                    lang={lang}
+                    fields={[
+                      { id: 'headline', text: item.headline },
+                      { id: 'claimGuide', text: item.claimGuide },
+                    ]}
+                    testId={`ai-hotspot-translate-${item.id}`}
+                  />
                 </div>
 
                 {/* Expandable detail drawer (mirrors RadarCardItem expanded panel) */}

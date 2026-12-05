@@ -1,32 +1,39 @@
 {
   "name": "laly-radar-extension",
   "private": true,
-  "version": "1.0.8",
+  "version": "1.2.0",
   "type": "module",
   "description": "Laly快讯雷达站 Chrome MV3 Side Panel Extension",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "check:lines": "node scripts/check-line-limits.mjs",
     "build": "tsc --noEmit && vite build",
     "zip": "npm run build && node scripts/package-release.mjs",
     "icons": "node scripts/generate-icons.mjs"
   },
   "dependencies": {
     "@floating-ui/react": "^0.27.20",
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.511.0",
     "mitt": "^3.0.1",
     "motion": "^14.14.0",
+    "qrcode": "^1.5.4",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.7",
     "@types/chrome": "^0.0.323",
     "@types/node": "^22.15.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.4.1",
+    "@vitest/coverage-v8": "^3.2.7",
     "tailwindcss": "^4.1.7",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",

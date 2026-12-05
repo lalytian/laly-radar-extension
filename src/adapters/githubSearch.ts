@@ -90,13 +90,38 @@ export async function searchGithubFederated(
   if (!res.ok) {
     throw new Error(`GitHub 联邦搜索返回 ${res.status}`);
   }
-  const data = (await res.json()) as Partial<GithubSearchResponse>;
+  const raw = (await res.json()) as Record<string, unknown>;
+  const dataObj =
+    raw?.data && typeof raw.data === 'object' && !Array.isArray(raw.data)
+      ? (raw.data as Record<string, unknown>)
+      : raw;
+  const metaObj =
+    raw?.meta && typeof raw.meta === 'object' && !Array.isArray(raw.meta)
+      ? (raw.meta as Record<string, unknown>)
+      : raw;
+  const totalRaw =
+    dataObj.cached_total ?? dataObj.total ?? metaObj.total ?? 0;
+  const items = Array.isArray(dataObj.items) ? (dataObj.items as GithubRepoItem[]) : [];
+  const pageNum = typeof metaObj.page === 'number' ? metaObj.page : typeof dataObj.page === 'number' ? dataObj.page : page;
+  const pageSizeNum =
+    typeof metaObj.page_size === 'number'
+      ? metaObj.page_size
+      : typeof dataObj.pageSize === 'number'
+        ? dataObj.pageSize
+        : limit;
+  const totalNum = typeof totalRaw === 'number' ? totalRaw : items.length;
+  const pagesNum =
+    typeof metaObj.total_pages === 'number'
+      ? metaObj.total_pages
+      : typeof dataObj.pages === 'number'
+        ? dataObj.pages
+        : Math.max(1, Math.ceil(totalNum / Math.max(1, pageSizeNum)));
   return {
-    total: typeof data.total === 'number' ? data.total : 0,
-    page: typeof data.page === 'number' ? data.page : page,
-    pageSize: typeof data.pageSize === 'number' ? data.pageSize : limit,
-    pages: typeof data.pages === 'number' ? data.pages : 1,
-    items: Array.isArray(data.items) ? data.items : [],
+    total: totalNum,
+    page: pageNum,
+    pageSize: pageSizeNum,
+    pages: pagesNum,
+    items,
   };
 }
 
@@ -123,10 +148,22 @@ export async function requestGithubTranslation(
     }),
     signal: AbortSignal.timeout(12000),
   });
-  const data = (await res.json().catch(() => ({}))) as Partial<TranslateResult> & { error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || `HTTP ${res.status}`);
+  const raw = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    data?: Partial<TranslateResult>;
+    error?: string | { message?: string };
+  } & Partial<TranslateResult>;
+  if (!res.ok || raw?.ok === false) {
+    const errMsg =
+      typeof raw.error === 'string'
+        ? raw.error
+        : raw.error && typeof raw.error === 'object'
+          ? raw.error.message || `HTTP ${res.status}`
+          : `HTTP ${res.status}`;
+    throw new Error(errMsg);
   }
+  const data =
+    raw?.data && typeof raw.data === 'object' && !Array.isArray(raw.data) ? raw.data : raw;
   return {
     status: data.status ?? 'pending',
     translatedDesc: data.translatedDesc,
@@ -146,5 +183,16 @@ export async function pollGithubTranslation(
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`);
   }
-  return (await res.json()) as { exists: boolean; item?: TranslateResult };
+  const raw = (await res.json()) as {
+    ok?: boolean;
+    data?: { exists?: boolean; item?: TranslateResult };
+    exists?: boolean;
+    item?: TranslateResult;
+  };
+  const inner =
+    raw?.data && typeof raw.data === 'object' && !Array.isArray(raw.data) ? raw.data : raw;
+  return {
+    exists: Boolean(inner?.exists),
+    item: inner?.item,
+  };
 }

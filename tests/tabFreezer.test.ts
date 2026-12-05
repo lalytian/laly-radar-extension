@@ -12,13 +12,17 @@ import {
   loadTabFreezerPrefs,
   saveTabFreezerPrefs,
 } from '../src/features/browser-tools/protection';
+import { executeFreezerDrop } from '../src/features/tab-freezer/freezerDropOps';
 import {
   TabFreezerView,
+  TAB_ACTIVITY_FLUSH_DEBOUNCE_MS,
+  TAB_ACTIVITY_FLUSH_MAX_WAIT_MS,
   TAB_FREEZER_ALARM_NAME,
   TAB_FREEZER_SWEEP_PERIOD_MINUTES,
   activateTab,
   addWhitelistDomain,
   buildTabFreezerSnapshot,
+  flushTabActivityUpdates,
   freezeAllInactiveTabs,
   freezeGroupTabs,
   freezeSelectedTabs,
@@ -34,6 +38,7 @@ import {
   removeWhitelistDomain,
   resetTabFreezerBackgroundForTest,
   runTabFreezerSweep,
+  scheduleTabUpdatedActivity,
   syncTabFreezerAlarm,
   syncTabFreezerBackground,
   toggleTabLock,
@@ -912,6 +917,162 @@ describe('tab-freezer/sweep — background idle tracking, mutex, seeding & dynam
     expect(harness.events.onRemoved.size()).toBe(0);
     expect(harness.alarmsMap.has(TAB_FREEZER_ALARM_NAME)).toBe(false);
   });
+
+  it('debounces rapid scheduleTabUpdatedActivity & tabs.onUpdated writes, respects max-wait, flushes on demand, and gates sweep alarm (AC-3)', async () => {
+    vi.useFakeTimers();
+    try {
+      const t0 = 1_700_000_000_000;
+      vi.setSystemTime(t0);
+      const harness = createChromeTestHarness({
+        grantedPermissions: ['tabs'],
+        tabs: [
+          makeTab({ id: 1, active: true, url: 'https://a.com' }),
+          makeTab({ id: 2, url: 'https://b.com' }),
+        ],
+        initialStorage: {
+          [TAB_FREEZER_PREFS_STORAGE_KEY]: {
+            autoFreezeMinutes: 5,
+            lockedTabIds: [],
+            domainWhitelist: [],
+          },
+        },
+      });
+      vi.stubGlobal('chrome', harness.chrome);
+
+      expect(TAB_ACTIVITY_FLUSH_DEBOUNCE_MS).toBe(6000);
+      expect(TAB_ACTIVITY_FLUSH_MAX_WAIT_MS).toBe(10000);
+
+      // Attach chrome.tabs.onUpdated listener via syncTabFreezerBackground
+      await syncTabFreezerBackground();
+      expect(harness.alarmsMap.has(TAB_FREEZER_ALARM_NAME)).toBe(true);
+      harness.chrome.storage.local.set.mockClear();
+
+      // Rapid updates must NOT write to storage immediately
+      await scheduleTabUpdatedActivity(1, { status: 'loading' }, makeTab({ id: 1, active: true }), t0 + 100);
+      harness.events.onUpdated.emit(2, { url: 'https://b.com/1' }, makeTab({ id: 2 }));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(harness.chrome.storage.local.set).not.toHaveBeenCalled();
+
+      // Still buffered before 6s debounce expires
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(harness.chrome.storage.local.set).not.toHaveBeenCalled();
+
+      // Completing debounce (total 6s since last update) coalesces into 1 storage.local.set call
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(harness.chrome.storage.local.set).toHaveBeenCalledTimes(1);
+      const mapAfterDebounce = await loadTabActivityMap();
+      expect(mapAfterDebounce['1']).toBe(t0 + 100);
+      expect(typeof mapAfterDebounce['2']).toBe('number');
+
+      // Continuous updates every 3s must still flush at TAB_ACTIVITY_FLUSH_MAX_WAIT_MS (10s)
+      harness.chrome.storage.local.set.mockClear();
+      await scheduleTabUpdatedActivity(1, { status: 'loading' }, makeTab({ id: 1, active: true }), t0 + 10_000);
+      await vi.advanceTimersByTimeAsync(3000);
+      await scheduleTabUpdatedActivity(1, { status: 'complete' }, makeTab({ id: 1, active: true }), t0 + 13_000);
+      await vi.advanceTimersByTimeAsync(3000);
+      await scheduleTabUpdatedActivity(1, { status: 'loading' }, makeTab({ id: 1, active: true }), t0 + 16_000);
+      await vi.advanceTimersByTimeAsync(3000);
+      await scheduleTabUpdatedActivity(1, { status: 'complete' }, makeTab({ id: 1, active: true }), t0 + 19_000);
+      expect(harness.chrome.storage.local.set).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(harness.chrome.storage.local.set).toHaveBeenCalledTimes(1);
+      expect((await loadTabActivityMap())['1']).toBe(t0 + 19_000);
+
+      // flushTabActivityUpdates() flushes buffered writes immediately and skips storage when empty
+      harness.chrome.storage.local.set.mockClear();
+      await scheduleTabUpdatedActivity(2, { status: 'complete' }, makeTab({ id: 2 }), t0 + 25_000);
+      expect(harness.chrome.storage.local.set).not.toHaveBeenCalled();
+      await flushTabActivityUpdates();
+      expect(harness.chrome.storage.local.set).toHaveBeenCalledTimes(1);
+      expect((await loadTabActivityMap())['2']).toBe(t0 + 25_000);
+
+      harness.chrome.storage.local.set.mockClear();
+      await flushTabActivityUpdates();
+      expect(harness.chrome.storage.local.set).not.toHaveBeenCalled();
+
+      // syncTabFreezerAlarm clears/skips alarm when autoFreezeMinutes === 0 or tabs ungranted
+      await saveTabFreezerPrefs({
+        autoFreezeMinutes: 0,
+        lockedTabIds: [],
+        domainWhitelist: [],
+      });
+      expect(await syncTabFreezerAlarm()).toBe(false);
+      expect(harness.alarmsMap.has(TAB_FREEZER_ALARM_NAME)).toBe(false);
+
+      await saveTabFreezerPrefs({
+        autoFreezeMinutes: 15,
+        lockedTabIds: [],
+        domainWhitelist: [],
+      });
+      expect(await syncTabFreezerAlarm()).toBe(true);
+      expect(harness.alarmsMap.has(TAB_FREEZER_ALARM_NAME)).toBe(true);
+
+      harness.granted.delete('tabs');
+      expect(await syncTabFreezerAlarm()).toBe(false);
+      expect(harness.alarmsMap.has(TAB_FREEZER_ALARM_NAME)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('prevents pending scheduleTabUpdatedActivity permission checks from resurrecting removed tabs or overwriting newer activations', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveContains: ((granted: boolean) => void) | undefined;
+      const harness = createChromeTestHarness({
+        grantedPermissions: ['tabs'],
+        tabs: [
+          makeTab({ id: 50, url: 'https://tab50.com' }),
+          makeTab({ id: 51, url: 'https://tab51.com' }),
+        ],
+      });
+      const origContains = harness.chrome.permissions.contains;
+      let holdNext = true;
+      harness.chrome.permissions.contains = vi.fn(
+        (query: chrome.permissions.Permissions) => {
+          if (holdNext) {
+            holdNext = false;
+            return new Promise<boolean>((resolve) => {
+              resolveContains = resolve;
+            });
+          }
+          return origContains(query);
+        }
+      );
+      vi.stubGlobal('chrome', harness.chrome);
+
+      // (a) scheduleTabUpdatedActivity paused on permissions.contains -> removeTabActivity -> resolve -> advance 7s
+      const pUpdateRemoved = scheduleTabUpdatedActivity(
+        50,
+        { url: 'https://tab50.com/updated' },
+        makeTab({ id: 50, url: 'https://tab50.com/updated' }),
+        1000
+      );
+      await removeTabActivity(50);
+      (resolveContains as ((granted: boolean) => void) | undefined)?.(true);
+      await pUpdateRemoved;
+      await vi.advanceTimersByTimeAsync(7000);
+      expect((await loadTabActivityMap())['50']).toBeUndefined();
+
+      // (b) scheduleTabUpdatedActivity paused on permissions.contains -> recordTabActivated(2000) -> resolve -> advance 7s
+      holdNext = true;
+      resolveContains = undefined;
+      const pUpdateOlder = scheduleTabUpdatedActivity(
+        51,
+        { url: 'https://tab51.com/updated' },
+        makeTab({ id: 51, url: 'https://tab51.com/updated' }),
+        1000
+      );
+      await recordTabActivated(51, 2000);
+      (resolveContains as ((granted: boolean) => void) | undefined)?.(true);
+      await pUpdateOlder;
+      await vi.advanceTimersByTimeAsync(7000);
+      expect((await loadTabActivityMap())['51']).toBe(2000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('src/background.ts — service worker permission, storage & alarm integration', () => {
@@ -1313,5 +1474,56 @@ describe('src/background.ts — service worker permission, storage & alarm integ
     expect(groupedHtml).toContain('data-testid="freezer-ungrouped-zone"');
     expect(groupedHtml).toContain('data-testid="freezer-tab-activate-1"');
     expect(groupedHtml).toContain('data-testid="freezer-tab-bookmark-1"');
+  });
+
+  it('executes external URL drops in TabFreezer: moves to target group, freezes freezable tab, counts protected/unmatched', async () => {
+    const tabsGroup = vi.fn(async () => 10);
+    const tabsDiscard = vi.fn(async (id: number) => ({ id, discarded: true }));
+    vi.stubGlobal('chrome', {
+      permissions: { contains: vi.fn(async () => true) },
+      tabs: {
+        query: vi.fn(async () => [
+          { id: 2, windowId: 1, groupId: -1, active: false, pinned: false, audible: false, url: 'https://free.dev/' },
+          { id: 3, windowId: 1, groupId: -1, active: true, pinned: false, audible: false, url: 'https://active.dev/' },
+        ]),
+        group: tabsGroup,
+        discard: tabsDiscard,
+      },
+    });
+
+    const snapshot = buildTabFreezerSnapshot(
+      [
+        makeTab({ id: 2, windowId: 1, groupId: -1, active: false, discarded: false, url: 'https://free.dev/' }),
+        makeTab({ id: 3, windowId: 1, groupId: -1, active: true, discarded: false, url: 'https://active.dev/' }),
+      ],
+      DEFAULT_TAB_FREEZER_PREFS,
+      {},
+      [{ id: 10, windowId: 1, title: 'Work', color: 'blue', collapsed: false }]
+    );
+
+    const res = await executeFreezerDrop(
+      {
+        sourceKind: 'external_url',
+        items: [
+          { url: 'https://free.dev/', title: 'Free', source: 'external_url' },
+          { url: 'https://active.dev/', title: 'Active', source: 'external_url' },
+          { url: 'https://unknown.dev/', title: 'Unknown', source: 'external_url' },
+        ],
+      },
+      snapshot,
+      DEFAULT_TAB_FREEZER_PREFS,
+      { id: 10, windowId: 1, title: 'Work', color: 'blue', collapsed: false }
+    );
+
+    expect(res).toEqual({
+      totalMatched: 2,
+      movedToGroup: 2,
+      frozen: 1,
+      skippedProtected: 1,
+      unmatched: 1,
+    });
+    expect(tabsGroup).toHaveBeenCalledWith({ groupId: 10, tabIds: 2 });
+    expect(tabsDiscard).toHaveBeenCalledTimes(1);
+    expect(tabsDiscard).toHaveBeenCalledWith(2);
   });
 });

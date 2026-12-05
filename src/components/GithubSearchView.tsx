@@ -26,6 +26,7 @@ interface GithubSearchViewProps {
   loading: boolean;
   loadingMore: boolean;
   error?: string;
+  accessToken?: string;
   favoritedKeys?: Set<string>;
   onToggleFavoriteRepo?: (repo: GithubRepoItem) => void;
   onRetry: () => void;
@@ -42,6 +43,7 @@ export const GithubSearchView: React.FC<GithubSearchViewProps> = ({
   loading,
   loadingMore,
   error,
+  accessToken,
   favoritedKeys,
   onToggleFavoriteRepo,
   onRetry,
@@ -65,7 +67,10 @@ export const GithubSearchView: React.FC<GithubSearchViewProps> = ({
     const key = repo.full_name;
     setSubmissions((prev) => ({ ...prev, [key]: 'busy' }));
     try {
-      const res = await submitRepoForPublicTracking(repo.html_url);
+      const res = await submitRepoForPublicTracking(repo.html_url, {
+        accessToken,
+        fullName: repo.full_name,
+      });
       setSubmissions((prev) => ({
         ...prev,
         [key]: res.github === 'tracked' ? 'tracked' : 'queued',

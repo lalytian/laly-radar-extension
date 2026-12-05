@@ -4,6 +4,7 @@ import { submitRepoForPublicTracking } from '../adapters/githubTrending';
 import { formatStarsCount, normalizeSearch, openExternalUrl } from '../lib/format';
 import { normalizeRepoKey } from '../lib/favorites';
 import { t } from '../lib/i18n';
+import { InlineCardTranslateBlock } from '../features/translate/CardTranslateControl';
 import type { FavoriteItem, Lang, TrendingRepoItem } from '../types/radar';
 
 const PAGE_SIZE = 30;
@@ -28,6 +29,7 @@ interface GithubTrendingViewProps {
   allTrendingMap: Map<string, TrendingRepoItem>;
   savedRepoFavs: FavoriteItem[];
   favoritedKeys: Set<string>;
+  accessToken?: string;
   onToggleFavoriteRepo: (repo: RepoTogglePayload) => void;
   onRefreshTrending?: () => void;
   quickFilter: string;
@@ -47,6 +49,7 @@ export const GithubTrendingView: React.FC<GithubTrendingViewProps> = ({
   allTrendingMap,
   savedRepoFavs,
   favoritedKeys,
+  accessToken,
   onToggleFavoriteRepo,
   onRefreshTrending,
   quickFilter,
@@ -63,7 +66,10 @@ export const GithubTrendingView: React.FC<GithubTrendingViewProps> = ({
     const key = fullName.toLowerCase();
     setSubmissions((prev) => ({ ...prev, [key]: { state: 'busy' } }));
     try {
-      const res = await submitRepoForPublicTracking(htmlUrl);
+      const res = await submitRepoForPublicTracking(htmlUrl, {
+        accessToken,
+        fullName,
+      });
       if (res.github === 'tracked') {
         setSubmissions((prev) => ({ ...prev, [key]: { state: 'tracked' } }));
         onRefreshTrending?.();
@@ -188,9 +194,16 @@ export const GithubTrendingView: React.FC<GithubTrendingViewProps> = ({
               </div>
 
               {desc && (
-                <p className="mt-1.5 text-[12px] leading-relaxed break-words" style={{ color: 'var(--muted)' }}>
-                  {desc}
-                </p>
+                <>
+                  <p className="mt-1.5 text-[12px] leading-relaxed break-words" style={{ color: 'var(--muted)' }}>
+                    {desc}
+                  </p>
+                  <InlineCardTranslateBlock
+                    lang={lang}
+                    fields={[{ id: 'desc', text: desc }]}
+                    testId={`trending-watch-translate-${fav.item_key}`}
+                  />
+                </>
               )}
 
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
@@ -352,9 +365,16 @@ export const GithubTrendingView: React.FC<GithubTrendingViewProps> = ({
             </div>
 
             {summary && (
-              <p className="mt-1.5 text-[12px] leading-relaxed break-words" style={{ color: 'var(--muted)' }}>
-                {summary}
-              </p>
+              <>
+                <p className="mt-1.5 text-[12px] leading-relaxed break-words" style={{ color: 'var(--muted)' }}>
+                  {summary}
+                </p>
+                <InlineCardTranslateBlock
+                  lang={lang}
+                  fields={[{ id: 'summary', text: summary }]}
+                  testId={`trending-translate-${repo.id}`}
+                />
+              </>
             )}
 
             <div className="mt-2 flex items-center justify-end">

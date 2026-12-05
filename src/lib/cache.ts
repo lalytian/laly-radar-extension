@@ -14,6 +14,17 @@ import {
   normalizeEnabledTabs,
   resolveActiveTab,
 } from './tabRegistry';
+import {
+  DEFAULT_PINNED_TOOL_IDS,
+  getTabDomain,
+  isToolTab,
+  isValidStartupDomainMode,
+  isValidTabDomain,
+  normalizePinnedToolIds,
+  resolveStartupNavigation,
+  type StartupDomainMode,
+  type TabDomainId,
+} from './domainNavigation';
 
 export const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes for semi-static catalogs
 export const DEALS_CACHE_TTL_MS = 3 * 60 * 1000; // 3 minutes for live deals radar
@@ -90,7 +101,8 @@ export async function storageSet<T>(key: string, value: T): Promise<void> {
 }
 
 export async function purgeLegacyCaches(): Promise<void> {
-  const legacyRe = /^(?:cache:v[12345]:deals:|cache:v1:raw_pool:|cache:v6:deals:hot$)/;
+  const legacyRe =
+    /^(?:cache:v[123456]:deals:|cache:v1:raw_pool:|cache:v[23]:ai:|cache:v3:vps-cn:|cache:v3:cloud-global:|cache:v3:nav:fuli:|cache:v1:go:|cache:v1:reset:entries)/;
   if (hasChromeStorage()) {
     try {
       const all = await chrome.storage.local.get(null);
@@ -115,6 +127,12 @@ export async function purgeLegacyCaches(): Promise<void> {
       }
     } catch {
       // Ignore localStorage cleanup failures
+    }
+    return;
+  }
+  for (const k of Array.from(memoryFallback.keys())) {
+    if (legacyRe.test(k)) {
+      memoryFallback.delete(k);
     }
   }
 }
@@ -183,10 +201,15 @@ export interface UiPrefs {
   dealSort: DealSortMode;
   blogSort: BlogSortMode;
   trendingSort: TrendingSortMode;
+  activeDomain: TabDomainId;
+  lastTabByDomain: Partial<Record<TabDomainId, MainTabId>>;
+  pinnedToolIds: MainTabId[];
+  startupDomainMode: StartupDomainMode;
+  hasSavedPrefs?: boolean;
 }
 
 const DEFAULT_PREFS: UiPrefs = {
-  activeTab: 'deals',
+  activeTab: 'bookmarks',
   enabledTabs: [...DEFAULT_ENABLED_TABS],
   activeSubTabs: getTabDefaultSubTabs(),
   searchEngine: 'pool',
@@ -197,7 +220,24 @@ const DEFAULT_PREFS: UiPrefs = {
   dealSort: 'newest',
   blogSort: 'newest',
   trendingSort: 'delta24h',
+  activeDomain: 'tools',
+  lastTabByDomain: { tools: 'bookmarks', radar: 'deals' },
+  pinnedToolIds: [...DEFAULT_PINNED_TOOL_IDS],
+  startupDomainMode: 'remember',
 };
+
+function sanitizeLastTabByDomain(raw: unknown): Partial<Record<TabDomainId, MainTabId>> {
+  const out: Partial<Record<TabDomainId, MainTabId>> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  const obj = raw as Record<string, unknown>;
+  for (const domain of ['tools', 'radar', 'games'] as const) {
+    const val = obj[domain];
+    if (isValidMainTabId(val) && getTabDomain(val) === domain) {
+      out[domain] = val;
+    }
+  }
+  return out;
+}
 
 export async function loadUiPrefs(): Promise<UiPrefs> {
   const saved = await storageGet<Partial<UiPrefs>>(UI_PREFS_KEY);
@@ -206,6 +246,9 @@ export async function loadUiPrefs(): Promise<UiPrefs> {
       ...DEFAULT_PREFS,
       enabledTabs: [...DEFAULT_ENABLED_TABS],
       activeSubTabs: getTabDefaultSubTabs(),
+      lastTabByDomain: { ...DEFAULT_PREFS.lastTabByDomain },
+      pinnedToolIds: [...DEFAULT_PINNED_TOOL_IDS],
+      hasSavedPrefs: false,
     };
   }
   let enabledTabs: MainTabId[];
@@ -218,18 +261,52 @@ export async function loadUiPrefs(): Promise<UiPrefs> {
   } else {
     enabledTabs = normalizeEnabledTabs(saved.enabledTabs, DEFAULT_ENABLED_TABS);
   }
-  const safeTab = resolveActiveTab(saved.activeTab, enabledTabs);
+  const pinnedToolIds = normalizePinnedToolIds(saved.pinnedToolIds, DEFAULT_PINNED_TOOL_IDS);
+  const startupDomainMode: StartupDomainMode = isValidStartupDomainMode(saved.startupDomainMode)
+    ? saved.startupDomainMode
+    : 'remember';
+  const lastTabByDomain = sanitizeLastTabByDomain(saved.lastTabByDomain);
+  const resolved = resolveStartupNavigation({
+    hasSavedPrefs: true,
+    savedActiveTab: saved.activeTab,
+    lastTabByDomain,
+    startupDomainMode,
+    enabledTabs,
+    pinnedToolIds,
+  });
+  const safeTab =
+    isValidMainTabId(saved.activeTab) && isToolTab(saved.activeTab) && startupDomainMode === 'remember'
+      ? saved.activeTab
+      : startupDomainMode === 'remember'
+        ? resolveActiveTab(saved.activeTab, enabledTabs)
+        : resolved.tab;
+  const activeDomain: TabDomainId = isValidTabDomain(saved.activeDomain) && startupDomainMode === 'remember'
+    ? getTabDomain(safeTab)
+    : resolved.domain;
+  if (!lastTabByDomain[activeDomain]) {
+    lastTabByDomain[activeDomain] = safeTab;
+  }
   const mergedSubTabs = {
     ...getTabDefaultSubTabs(),
     ...(saved.activeSubTabs && typeof saved.activeSubTabs === 'object' ? saved.activeSubTabs : {}),
   };
   if (
     mergedSubTabs.deals !== 'clues' &&
+    mergedSubTabs.deals !== 'games' &&
+    mergedSubTabs.deals !== 'tools' &&
     mergedSubTabs.deals !== 'ai_hotspots' &&
     mergedSubTabs.deals !== 'raw' &&
-    mergedSubTabs.deals !== 'must_grab'
+    mergedSubTabs.deals !== 'must_grab' &&
+    mergedSubTabs.deals !== 'ai_daily'
   ) {
     mergedSubTabs.deals = 'clues';
+  }
+  if (
+    mergedSubTabs.nav !== 'tree' &&
+    mergedSubTabs.nav !== 'go' &&
+    mergedSubTabs.nav !== 'favs'
+  ) {
+    mergedSubTabs.nav = 'tree';
   }
   return {
     activeTab: safeTab,
@@ -243,6 +320,11 @@ export async function loadUiPrefs(): Promise<UiPrefs> {
     dealSort: saved.dealSort ?? DEFAULT_PREFS.dealSort,
     blogSort: saved.blogSort ?? DEFAULT_PREFS.blogSort,
     trendingSort: saved.trendingSort ?? DEFAULT_PREFS.trendingSort,
+    activeDomain,
+    lastTabByDomain,
+    pinnedToolIds,
+    startupDomainMode,
+    hasSavedPrefs: true,
   };
 }
 
@@ -255,12 +337,38 @@ export function saveUiPrefs(partial: Partial<UiPrefs>): Promise<UiPrefs> {
       partial.enabledTabs !== undefined
         ? normalizeEnabledTabs(partial.enabledTabs, current.enabledTabs)
         : current.enabledTabs;
-    const nextActiveTab = resolveActiveTab(partial.activeTab ?? current.activeTab, nextEnabledTabs);
+    const candidateTab = partial.activeTab ?? current.activeTab;
+    const nextActiveTab =
+      isValidMainTabId(candidateTab) && isToolTab(candidateTab)
+        ? candidateTab
+        : resolveActiveTab(candidateTab, nextEnabledTabs);
+    const nextPinnedToolIds =
+      partial.pinnedToolIds !== undefined
+        ? normalizePinnedToolIds(partial.pinnedToolIds, current.pinnedToolIds)
+        : current.pinnedToolIds;
+    const nextStartupMode: StartupDomainMode =
+      partial.startupDomainMode !== undefined && isValidStartupDomainMode(partial.startupDomainMode)
+        ? partial.startupDomainMode
+        : current.startupDomainMode;
+    const nextDomain: TabDomainId =
+      partial.activeDomain !== undefined && isValidTabDomain(partial.activeDomain)
+        ? partial.activeDomain
+        : getTabDomain(nextActiveTab);
+    const nextLastByDomain: Partial<Record<TabDomainId, MainTabId>> = {
+      ...current.lastTabByDomain,
+      ...(partial.lastTabByDomain ? sanitizeLastTabByDomain(partial.lastTabByDomain) : {}),
+      [getTabDomain(nextActiveTab)]: nextActiveTab,
+    };
     const nextPrefs: UiPrefs = {
       ...current,
       ...partial,
       enabledTabs: nextEnabledTabs,
       activeTab: nextActiveTab,
+      activeDomain: nextDomain,
+      lastTabByDomain: nextLastByDomain,
+      pinnedToolIds: nextPinnedToolIds,
+      startupDomainMode: nextStartupMode,
+      hasSavedPrefs: true,
       activeSubTabs: {
         ...current.activeSubTabs,
         ...(partial.activeSubTabs ?? {}),

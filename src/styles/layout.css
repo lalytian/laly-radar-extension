@@ -1,0 +1,371 @@
+.laly-fish-float {
+  animation: laly-fish-float 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.laly-fish-ripple {
+  animation: laly-fish-ripple 0.48s ease-out forwards;
+}
+
+.laly-fish-ripple-outer {
+  animation: laly-fish-ripple 0.56s ease-out 0.055s both;
+}
+
+.laly-fish-spark {
+  animation: laly-fish-spark 0.42s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.laly-forge-shake {
+  animation: laly-forge-shake 0.35s ease-in-out;
+}
+
+.laly-forge-fill {
+  transform-origin: left center;
+  animation-name: laly-forge-fill;
+  animation-timing-function: cubic-bezier(0.22, 0.61, 0.36, 1);
+  animation-fill-mode: forwards;
+}
+
+.laly-forge-sparkle {
+  animation: laly-forge-sparkle 0.78s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.laly-forge-halo {
+  animation: laly-forge-halo 0.55s ease-out forwards;
+}
+
+.laly-forge-shard-fall {
+  animation: laly-forge-shard-fall 0.78s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+}
+
+.laly-forge-sheen {
+  animation: laly-forge-sheen 2.4s ease-in-out infinite;
+}
+
+.laly-forge-levelup {
+  animation: laly-forge-levelup 0.38s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.laly-forge-bar-shimmer {
+  animation: laly-forge-bar-shimmer 0.95s linear infinite;
+}
+
+.laly-forge-bar-flicker {
+  animation: laly-forge-bar-flicker 0.26s ease-in-out infinite alternate;
+}
+
+.laly-forge-bar-tremble {
+  animation: laly-forge-bar-tremble 0.18s linear infinite;
+}
+
+.laly-forge-bar-tremble-intense {
+  animation: laly-forge-bar-tremble-intense 0.12s linear infinite;
+}
+
+.laly-forge-bar-spark {
+  animation: laly-forge-bar-spark 0.62s ease-out infinite;
+}
+
+.laly-forge-bar-firework {
+  animation: laly-forge-bar-firework 0.78s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.laly-forge-bar-fw-ring {
+  animation: laly-forge-bar-fw-ring 0.78s ease-out infinite;
+}
+
+.laly-sword-float {
+  animation: laly-sword-float 2.8s ease-in-out infinite;
+}
+
+.laly-sword-halo-spin {
+  animation: laly-sword-halo-spin 7.5s linear infinite;
+}
+
+.laly-sword-halo-spin-rev {
+  animation: laly-sword-halo-spin 11s linear infinite reverse;
+}
+
+.laly-sword-orbit {
+  animation: laly-sword-halo-spin 5.2s linear infinite;
+}
+
+.laly-sword-flame-pulse {
+  animation: laly-sword-flame-pulse 0.9s ease-in-out infinite alternate;
+}
+
+.laly-sword-rune-pulse {
+  animation: laly-sword-rune-pulse 1.4s ease-in-out infinite;
+}
+
+.laly-sword-charge-vibe {
+  animation: laly-sword-charge-vibe 0.2s linear infinite;
+}
+
+.laly-sword-charge-vibe-intense {
+  animation: laly-sword-charge-vibe-intense 0.14s linear infinite;
+}
+
+.laly-sword-charge-ring {
+  animation: laly-sword-charge-ring 0.65s ease-in infinite;
+}
+
+.laly-stage-energy-rise {
+  animation: laly-stage-energy-rise 0.85s ease-out infinite;
+}
+
+.laly-stage-card-rumble {
+  animation: laly-stage-card-rumble 0.16s linear infinite;
+}
+
+.laly-stage-aura-pulse {
+  animation: laly-stage-aura-pulse 0.9s ease-in-out infinite alternate;
+}
+
+.laly-sword-triumph {
+  animation: laly-sword-triumph 0.68s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.laly-stage-success-sweep {
+  animation: laly-stage-success-sweep 0.65s ease-out forwards;
+}
+
+.laly-stat-pop {
+  display: inline-block;
+  animation: laly-stat-pop 0.42s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.laly-sword-break-top {
+  animation: laly-sword-break-top 0.72s ease-out forwards;
+}
+
+.laly-sword-break-bottom {
+  animation: laly-sword-break-bottom 0.72s ease-out forwards;
+}
+
+.laly-stage-shatter-flash {
+  animation: laly-stage-shatter-flash 0.55s ease-out forwards;
+}
+
+.laly-stage-debris-rain {
+  animation: laly-stage-debris-rain 0.85s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
+}
+
+@keyframes laly-toast-pop-normal {
+  0% {
+    transform: translate(-50%, 10px) scale(0.84);
+    opacity: 0;
+  }
+  16% {
+    transform: translate(-50%, 0) scale(1.03);
+    opacity: 1;
+  }
+  74% {
+    transform: translate(-50%, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -8px) scale(0.96);
+    opacity: 0;
+  }
+}
+
+@keyframes laly-toast-pop-great {
+  0% {
+    transform: translate(-50%, 16px) scale(0.68);
+    opacity: 0;
+  }
+  14% {
+    transform: translate(-50%, -2px) scale(1.06);
+    opacity: 1;
+  }
+  24% {
+    transform: translate(-50%, 0) scale(1);
+    opacity: 1;
+  }
+  76% {
+    transform: translate(-50%, 0) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -10px) scale(0.96);
+    opacity: 0;
+  }
+}
+
+.laly-toast-pop-normal {
+  animation: laly-toast-pop-normal 1.05s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.laly-toast-pop-great {
+  animation: laly-toast-pop-great 1.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .laly-sword-float,
+  .laly-sword-halo-spin,
+  .laly-sword-halo-spin-rev,
+  .laly-sword-orbit,
+  .laly-sword-flame-pulse,
+  .laly-sword-rune-pulse,
+  .laly-forge-sheen,
+  .laly-catalog-btn-pulse,
+  .laly-catalog-icon-pulse,
+  .laly-catalog-dot-active,
+  .laly-catalog-hint-pill {
+    animation: none !important;
+  }
+}
+
+@keyframes laly-mine-flip {
+  0% {
+    transform: scale(0.84) rotateY(90deg);
+    opacity: 0.4;
+  }
+  65% {
+    transform: scale(1.06) rotateY(-8deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1) rotateY(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes laly-mine-boom {
+  0% {
+    transform: scale(0.76);
+  }
+  35% {
+    transform: scale(1.14);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.laly-mine-flip {
+  animation: laly-mine-flip 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.laly-mine-boom {
+  animation: laly-mine-boom 0.36s ease-out;
+}
+
+@keyframes laly-catalog-btn-pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(40, 90, 64, 0);
+  }
+  20% {
+    transform: scale(1.07);
+    box-shadow: 0 0 0 0 rgba(40, 90, 64, 0.34);
+  }
+  42% {
+    transform: scale(1);
+    box-shadow: 0 0 0 5px rgba(40, 90, 64, 0);
+  }
+  64% {
+    transform: scale(1.05);
+    box-shadow: 0 0 0 0 rgba(40, 90, 64, 0.24);
+  }
+  86% {
+    transform: scale(1);
+    box-shadow: 0 0 0 4px rgba(40, 90, 64, 0);
+  }
+}
+
+@keyframes laly-catalog-icon-pulse {
+  0%, 100% {
+    transform: scale(1) rotate(0deg);
+  }
+  20% {
+    transform: scale(1.18) rotate(-5deg);
+  }
+  42% {
+    transform: scale(0.95) rotate(4deg);
+  }
+  64% {
+    transform: scale(1.12) rotate(0deg);
+  }
+  86% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes laly-catalog-dot-ping {
+  0%, 100% {
+    opacity: 0.95;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.32);
+  }
+}
+
+@keyframes laly-catalog-hint-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 4px) scale(0.88);
+  }
+  12%, 84% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -3px) scale(0.95);
+  }
+}
+
+.laly-catalog-btn-pulse {
+  animation: laly-catalog-btn-pulse 1.9s ease-in-out 1;
+}
+
+.laly-catalog-icon-pulse {
+  animation: laly-catalog-icon-pulse 1.9s ease-in-out 1;
+}
+
+.laly-catalog-dot-active {
+  animation: laly-catalog-dot-ping 1.9s ease-in-out 1;
+}
+
+.laly-catalog-hint-pill {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.35;
+  background: #285a40;
+  color: #fffefa;
+  box-shadow: 0 3px 10px rgba(20, 40, 28, 0.22);
+  animation: laly-catalog-hint-pop 3.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.laly-catalog-hint-pill::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 4px solid transparent;
+  border-bottom-color: #285a40;
+}
+
+@media (prefers-color-scheme: dark) {
+  .laly-catalog-hint-pill {
+    background: var(--accent);
+    color: #131a16;
+  }
+
+  .laly-catalog-hint-pill::before {
+    border-bottom-color: var(--accent);
+  }
+}

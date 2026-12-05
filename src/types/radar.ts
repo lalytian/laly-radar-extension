@@ -1,3 +1,25 @@
+import type {
+  ApiEnvelope,
+  ApiErrorCode,
+  ApiErrorPayload,
+  ApiPaginationMeta,
+  BlogFeedItemV2,
+  BlogFeedResponseV2,
+  FavoriteDtoV2,
+  FavoriteItemType,
+} from './contracts';
+
+export type {
+  ApiEnvelope,
+  ApiErrorCode,
+  ApiErrorPayload,
+  ApiPaginationMeta,
+  BlogFeedItemV2,
+  BlogFeedResponseV2,
+  FavoriteDtoV2,
+  FavoriteItemType,
+};
+
 export type AuthProvider = 'google' | 'github';
 export type AuthRole = 'user' | 'admin';
 
@@ -22,7 +44,6 @@ export type LangPref = 'auto' | Lang;
 export type DealSortMode = 'newest' | 'score' | 'expires' | 'server';
 export type BlogSortMode = 'newest' | 'views' | 'pinned';
 export type TrendingSortMode = 'delta24h' | 'delta7d' | 'stars' | 'newest';
-export type FavoriteItemType = 'site' | 'deal' | 'repo' | 'post';
 export type ClaimBadgeMode = 'daily' | 'claimed' | 'permanent';
 export type ClaimSourceTab = 'deals' | 'ai-cn' | 'ai-global' | 'cloud-cn' | 'cloud-global';
 
@@ -50,18 +71,9 @@ export interface ClaimBadgeItem {
   deleted_at?: string | null;
 }
 
-export interface FavoriteItem {
+export interface FavoriteItem extends FavoriteDtoV2 {
   item_key: string;
-  item_type: FavoriteItemType;
   source_site: string;
-  title: string;
-  url: string;
-  meta?: Record<string, unknown>;
-  folder?: string;
-  note?: string;
-  created_at?: string | null;
-  updated_at: string;
-  deleted_at?: string | null;
 }
 
 export interface TrendingRepoItem {
@@ -103,6 +115,7 @@ export interface NoteItem {
 
 export type MainTabId =
   | 'deals'
+  | 'ai-news'
   | 'reset'
   | 'trending'
   | 'rankings'
@@ -110,16 +123,22 @@ export type MainTabId =
   | 'ai-global'
   | 'cloud-cn'
   | 'cloud-global'
+  | 'relays'
   | 'nav'
   | 'blog'
   | 'bookmarks'
   | 'tab-stash'
   | 'tab-freezer'
+  | 'ip-check'
+  | 'qr-shortlink'
+  | 'totp-calc'
   | 'notes'
   | 'saved'
+  | 'subscriptions'
   | 'wooden-fish'
   | 'weapon-forge'
-  | 'gold-mines';
+  | 'gold-mines'
+  | 'game-mall';
 
 export type SearchEngineId =
   | 'pool'
@@ -240,11 +259,24 @@ export interface RadarCard {
   claimSourceTab?: ClaimSourceTab;
   filterKeys: {
     category?: string;
+    pool?: string;
+    subcat?: string;
     boards?: string[];
     kind?: string;
     status?: string;
     tags?: string[];
     daily?: boolean;
+    rec?: boolean;
+    noCard?: boolean;
+    hasFree?: boolean;
+    renewSame?: boolean;
+    oldUserOk?: boolean;
+    provisionType?: string;
+    gate?: string;
+    zeroTrap?: boolean;
+    cnAccess?: boolean;
+    noKeepalive?: boolean;
+    commercial?: boolean;
   };
   searchText: string;
 }

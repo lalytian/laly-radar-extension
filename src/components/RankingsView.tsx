@@ -61,8 +61,8 @@ export const RankingsView: React.FC<RankingsViewProps> = ({
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 flex-1 flex items-center gap-2">
               <VendorMedal
-                vendor="Artificial Analysis"
-                title="Artificial Analysis"
+                vendor={mc.key === 'value' ? 'Laly' : 'Artificial Analysis'}
+                title={mc.key === 'value' ? 'Laly Value' : 'Artificial Analysis'}
                 url={mc.links.trends || mc.links.models}
                 navIconByHost={navIconByHost}
                 variant="stamp"
@@ -70,7 +70,11 @@ export const RankingsView: React.FC<RankingsViewProps> = ({
               />
               <div className="min-w-0">
                 <h3 className="text-[13px] font-bold truncate" style={{ color: 'var(--ink)' }}>
-                  Artificial Analysis · {lang === 'zh' ? '智能指数' : 'Intelligence Index'}
+                  {mc.key === 'value'
+                    ? lang === 'zh'
+                      ? 'Laly · 综合价值榜'
+                      : 'Laly · Value Rankings'
+                    : `Artificial Analysis · ${lang === 'zh' ? '智能指数' : 'Intelligence Index'}`}
                 </h3>
                 {mc.attribution && (
                   <p className="text-[10.5px] truncate" style={{ color: 'var(--muted)' }}>
@@ -93,7 +97,9 @@ export const RankingsView: React.FC<RankingsViewProps> = ({
                 <tbody>
                   {mc.items.slice(0, 15).map((item, idx) => (
                     <tr
-                      key={`${item.name ?? idx}`}
+                      key={`${item.rank ?? idx}-${item.name ?? ''}`}
+                      onClick={item.url ? () => openExternalUrl(item.url) : undefined}
+                      className={item.url ? 'cursor-pointer hover:bg-[var(--soft)]' : undefined}
                       style={{
                         borderBottom: idx < mc.items.length - 1 ? '1px solid var(--line)' : 'none',
                       }}

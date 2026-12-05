@@ -4,6 +4,8 @@ export interface StashedTabItem {
   title: string;
   favIconUrl?: string;
   stashedAt: number;
+  liveTabId?: number;
+  hibernated?: boolean;
 }
 
 export interface OpenStashableTab {
@@ -21,11 +23,16 @@ export interface StashGroup {
   createdAt: number;
   locked: boolean;
   tabs: StashedTabItem[];
+  chromeGroupId?: number;
+  hibernated?: boolean;
 }
+
+export type StashActionMode = 'close' | 'hibernate';
 
 export interface TabStashPrefs {
   removeOnRestore: boolean;
   dedupeOnStash: boolean;
+  stashMode: StashActionMode;
 }
 
 export type StashMode = 'all' | 'others';
@@ -40,6 +47,8 @@ export interface StashTabsResult {
   skippedDuplicateCount: number;
   closedCount: number;
   createdSafetyTab: boolean;
+  hibernatedCount?: number;
+  chromeGroupId?: number;
 }
 
 export interface RestoreResult {

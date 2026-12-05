@@ -121,50 +121,58 @@
     </header>
 
     <h1>隐私政策 &amp; 权限说明 / Privacy Policy</h1>
-    <p class="meta">更新日期 / Last Updated: 2026-12-02 · 适用版本：Chrome MV3 扩展 <code>v1.0.8</code></p>
+    <p class="meta">更新日期 / Last Updated: 2026-12-05 · 适用版本：Chrome MV3 扩展 <code>v1.2.0</code></p>
 
     <section class="card">
       <h2>1. 概要 / Overview</h2>
       <p>
-        <strong>Laly快讯雷达站</strong> 是一款浏览器侧边栏信息聚合与高效工作区插件。所有公共数据浏览、浏览器书签管理、标签收纳、内存冻结、本地便签以及领取打卡日历均支持<strong>免登录在本地完整运行</strong>；登录仅用于用户主动开启跨设备云端同步。
+        <strong>Laly快讯雷达站（Laly News Radar）</strong>是一款浏览器侧边栏信息聚合与高效工作区插件，提供公共福利线索、AI 行业资讯与重置雷达、中转站目录、多币种订阅账单、Halo 博客只读聚合、开源趋势榜以及本地浏览器效率工具（书签管理、Tab Stash 标签收纳、Tab Freezer 内存冻结、图文便签与领取日历）。所有公开数据浏览、Halo 博客聚合、浏览器工具、本地便签与本地打卡日历均支持<strong>免登录在本地完整运行</strong>；登录仅用于用户主动开启跨设备云端同步。
       </p>
       <p class="en">
-        <strong>Laly News Radar</strong> is a Chrome MV3 Side Panel extension. All public feed browsing, local browser tools (Bookmarks, Tab Stash, Tab Freezer), local notes, and claim calendar features work locally without signing in. Sign-in is strictly optional for cross-device sync.
+        <strong>Laly News Radar</strong> is a Chrome MV3 Side Panel extension. All public feed browsing, read-only Halo blog aggregation, local browser tools (Bookmarks, Tab Stash, Tab Freezer), local notes, local mini-game wallet, and claim calendar features work locally without signing in. Sign-in is strictly optional for cross-device sync.
       </p>
     </section>
 
     <section class="card">
       <h2>2. 仅保存在本地的数据（不上传服务器）</h2>
       <ul>
-        <li><strong>本地便签与截图</strong>：「便签」栏目中的 Markdown 文本与粘贴/插入图片仅保存在浏览器本地 <code>chrome.storage.local</code> 与 <code>IndexedDB</code>，<strong>永远不会上传至任何服务器</strong>。</li>
-        <li><strong>书签、标签收纳与内存冻结状态</strong>：Chrome 书签目录、原生 Tab Groups、标签页收纳分组、冻结锁定/域名白名单及活跃时间记录仅在浏览器本地读取与持久化，<strong>绝不批量上传或远程追踪</strong>。</li>
-        <li><strong>界面偏好与缓存</strong>：已选栏目、排序、语言选择、可选桌面宠物偏好及公开列表短时缓存仅存放在本地浏览器中。</li>
+        <li><strong>本地便签与截图</strong>：「便签」栏目中的 Markdown 文本（<code>laly_radar_notes_v1</code>）与粘贴/插入图片（<code>IndexedDB</code> 中的 <code>laly_radar_note_images</code>）仅保存在浏览器本地，<strong>永远不会上传至任何服务器</strong>。</li>
+        <li><strong>书签、Tab Stash 标签收纳与 Tab Freezer 内存冻结状态</strong>：Chrome 书签目录、原生 Tab Groups、标签页收纳分组（<code>laly_radar_tab_stash_*</code>）、冻结锁定/域名白名单与活跃时间记录（<code>laly_radar_tab_freezer_*</code>、<code>laly_radar_tab_activity_v1</code>）仅在浏览器本地通过 Chrome API 与 <code>chrome.storage.local</code> 读取与持久化；云端快照同步<strong>默认关闭（<code>cloudSyncEnabled: false</code>）</strong>，<strong>绝不未经开启即上传标签页或书签树</strong>；在 <code>https://lalyvip.com/*</code> 上的本地桥接读取同样仅在本地设备执行。</li>
+        <li><strong>本地小游戏资产（<code>laly_radar_game_wallet_v1</code>）</strong>：敲木鱼功德、武器强化、翻金寻宝与游戏商城积分/筹码账本纯本地存储于 <code>chrome.storage.local</code>，不上传云端。</li>
+        <li><strong>界面偏好、桌面宠物与短时缓存</strong>：已选栏目、排序（<code>laly_radar_ui_prefs</code>）、可选史莱姆桌面宠物配置（<code>laly_pet_mover_prefs_v1</code>）及公开列表短时缓存（含通过 <code>https://lalyvip.com/deal/api/blog/feed</code> 及其回退源 <code>https://halo.lalyvip.com/apis/api.content.halo.run/v1alpha1/posts</code> 读取的 Halo 公开博客缓存）仅存放在本地浏览器中。</li>
       </ul>
       <p class="en">
-        Notes, pasted screenshots, Chrome bookmark trees, stashed tab groups, and Tab Freezer locks/whitelists stay strictly on your device (<code>chrome.storage.local</code> / <code>IndexedDB</code>) and are never uploaded.
+        Notes, pasted screenshots, local game wallet state (<code>laly_radar_game_wallet_v1</code>), Chrome bookmark trees, stashed tab groups, Tab Freezer locks/whitelists, UI preferences, and public Halo blog feed caches stay strictly on your device (<code>chrome.storage.local</code> / <code>IndexedDB</code>) by default (<code>cloudSyncEnabled: false</code>) and are never uploaded without explicit opt-in.
       </p>
     </section>
 
     <section class="card">
       <h2>3. 主动登录后的账号云同步数据</h2>
-      <p>当您主动点击「登录」并通过 <code>https://lalyvip.com/account</code> 完成 OAuth 2.0 PKCE 授权后，我们会按您的账号 <code>user_id</code> 隔离存储以下必要数据：</p>
+      <p>当您主动点击「登录」并通过 <code>https://lalyvip.com/account</code>（Google 或 GitHub）完成 OAuth 2.0 PKCE 授权后，我们会按您的账号 <code>user_id</code> 隔离存储以下必要数据：</p>
       <ul>
-        <li><strong>账号基础信息</strong>：由 Google / GitHub 授权返回的显示名称、邮箱与头像链接（仅用于登录鉴权与界面展示）。</li>
-        <li><strong>个人收藏与关注</strong>：您主动点击书签或 ★ 收藏的站点、优惠线索、博客文章或 GitHub 仓库键、标题与链接。</li>
-        <li><strong>领取打卡与永久勋章</strong>：您点击外部领取链接或手动打卡的日期（<code>YYYY-MM-DD</code>）、服务标识及永久勋章标记。</li>
+        <li><strong>账号基础信息</strong>：由 <code>laly-account</code> 返回的 User ID、显示名称、角色、已验证邮箱与头像链接（仅用于登录鉴权、账号隔离与界面展示）。</li>
+        <li><strong>内容收藏与关注（Favorites &amp; Follows）</strong>：仅针对您主动点击 ★ 收藏的站点、优惠线索、工具、中转站或 Halo 博客文章同步键、标题与链接至 <code>https://lalyvip.com/account/api/favorites/*</code>；您主动追更的 AI 热点事件、重置产品与 GitHub 仓库同步至 <code>/account/api/me/follows</code>。</li>
+        <li><strong>领取打卡、提醒与订阅账单</strong>：您打卡的日期（<code>YYYY-MM-DD</code>）与永久勋章同步至 <code>/account/api/claims/*</code>；每日/倒计时提醒（<code>laly_radar_reminders_v1</code>）与多币种订阅条目（<code>laly_radar_subscriptions_v1</code>）在游客模式下仅存本地，登录后可选同步至 <code>/account/api/reminders/*</code> 与 <code>/account/api/subscriptions/*</code>。</li>
+        <li><strong>偏好配置、通知状态与按需脱敏快照（默认关闭）</strong>：频道排布、免打扰时段、通知规则与桌宠联动配置（<code>/account/api/me/preferences</code>）与通知已读态（<code>/account/api/notifications/*</code>，与 <code>https://lalyvip.com/*</code> 双向同步）。仅在您<strong>显式开启</strong>云快照同步（<code>cloudSyncEnabled: true</code>）后，扩展才会自动过滤 <code>chrome://</code>、<code>file://</code>、<code>localhost</code> 及内网/CGNAT IP（如 <code>10.x</code>、<code>172.16-31.x</code>、<code>192.168.x</code>、<code>100.64.x–100.127.x</code>），剔除敏感查询参数（如 <code>token</code>、<code>code</code>、<code>key</code>、<code>secret</code>），并按配置的 <code>overflowPolicy</code>（<code>latest_2000</code> / <code>folder_only</code> / <code>gzip_snapshot</code>）将所选书签目录或 Tab Stash 分组上传至 <code>/account/api/me/bookmarks/snapshot</code>。您可随时在「授权设备（<code>/account/api/me/devices</code>）」查看或踢出设备，或一键清空云端快照而不影响本地 Chrome 书签。</li>
+        <li><strong>用户主动触发的翻译请求（<code>https://lalyvip.com/deal/api/translate</code>）</strong>：仅在用户主动触发翻译时（包括点击侧边栏卡片一键翻译、快捷翻译面板、双语翻译当前页按钮，或网页右键菜单「翻译选中文本 / 翻译当前页面」），将当前选中文本或当前页可见段落发送至 <code>https://lalyvip.com/deal/api/translate</code> 执行翻译，<strong>不自动扫描或后台上报浏览历史</strong>；译文在页内与后台仅作短时内存缓存以防重复请求。</li>
+        <li><strong>用户主动触发的 IP 检测请求（<code>https://lalyvip.com/deal/api/ip-check</code> / <code>/echo</code>）</strong>：仅在用户主动切入「IP 检测」频道或手动点击检测/深度纯净度体检时向 <code>https://lalyvip.com/deal/api/ip-check</code> 发起按需只读请求，<strong>无后台自动上报或定时轮询 IP 行为</strong>；可选「环境指纹」自检仅在浏览器本地内存按需运行、不上传服务端；用户自行添加的第三方 CORS 端点及常用检测导航站点仅存本地 <code>chrome.storage.local</code>（<code>laly_radar_ip_check_sources_v1</code> / <code>laly_radar_ip_check_sites_v1</code>），不上传至服务端或快照。</li>
+        <li><strong>离线二维码、2FA 换算与按需极速短链（<code>https://lalyvip.com/deal/api/shortlink</code>）</strong>：二维码生成/图片识别与 2FA TOTP 验证码换算均 100% 在本地浏览器运行（<strong>2FA 密钥绝不写入持久化存储或上传服务端，切走即清空内存</strong>）；仅当用户手动点击创建或作废短链时向 <code>https://lalyvip.com/deal/api/shortlink</code> 发起请求，最近记录仅存本地 <code>chrome.storage.local</code>（<code>laly_radar_shortlinks_v1</code>）。</li>
       </ul>
       <p class="en">
-        When you choose to sign in via OAuth 2.0 PKCE on <code>lalyvip.com</code>, only your profile identity, bookmarked items, and claim calendar/badge records are synced and isolated by account <code>user_id</code>.
+        When you sign in via OAuth 2.0 PKCE on <code>https://lalyvip.com/account</code>, only your profile identity, explicitly starred favorites/Halo posts (<code>/account/api/favorites/*</code>), followed items (<code>/account/api/me/follows</code>), claim stamps (<code>/account/api/claims/*</code>), reminders (<code>/account/api/reminders/*</code>), subscriptions (<code>/account/api/subscriptions/*</code>), preferences/notifications, explicitly user-triggered translation text (selected text or visible viewport paragraphs sent on demand to <code>https://lalyvip.com/deal/api/translate</code> without background scanning or browsing history collection), explicitly user-triggered IP &amp; network diagnostics sent on demand to <code>https://lalyvip.com/deal/api/ip-check</code> (zero background IP polling or automatic reporting), user-created ephemeral shortlinks sent on demand to <code>https://lalyvip.com/deal/api/shortlink</code> (with recent metadata saved locally in <code>laly_radar_shortlinks_v1</code>, while offline QR generation/decoding and stateless 2FA TOTP calculation stay strictly offline/in-memory with zero secret persistence), and (only when <code>cloudSyncEnabled: true</code>) sanitized snapshots (stripping local/private/CGNAT IPs and sensitive query parameters, honoring <code>overflowPolicy</code>) uploaded to <code>/account/api/me/bookmarks/snapshot</code> are synced and isolated by <code>user_id</code>. Authorized devices can be viewed or revoked anytime via <code>/account/api/me/devices</code>.
       </p>
     </section>
 
     <section class="card">
       <h2>4. 明确不收集的数据</h2>
       <ul>
-        <li>不读取、不记录、不上传您在任何第三方网站的浏览历史或页面内容。</li>
-        <li>不含任何第三方广告、埋点统计（Analytics）或数据售卖行为。</li>
-        <li>不使用远程动态执行代码（零 <code>eval</code> / <code>new Function</code>）。</li>
+        <li>不读取、不记录、不上传您在任何第三方网站的浏览历史或后台页面内容；网页翻译严格基于 <code>activeTab</code> + <code>scripting</code> 按需触发（不申请 <code>&lt;all_urls&gt;</code> 全局宿主权限）。</li>
+        <li><code>host_permissions</code> 严格限定于 <code>https://lalyvip.com/*</code> 与 <code>https://halo.lalyvip.com/*</code>；<code>content_scripts</code> 仅限定于精确域名 <code>https://lalyvip.com/*</code>（零子域通配符）。</li>
+        <li>不含任何第三方广告、埋点统计（Analytics）或数据售卖/共享行为，不使用远程动态执行代码（零 <code>eval</code> / <code>new Function</code>）。</li>
       </ul>
+      <p class="en">
+        We do not collect browsing history across third-party sites, embed ads/analytics, sell/share user data, or use remote code execution (zero <code>eval</code> / <code>new Function</code>). <code>host_permissions</code> are scoped strictly to <code>https://lalyvip.com/*</code> and <code>https://halo.lalyvip.com/*</code>, while <code>content_scripts</code> are scoped solely to <code>https://lalyvip.com/*</code> with zero subdomain wildcards.
+      </p>
     </section>
 
     <section class="card">
@@ -173,49 +181,85 @@
         <thead>
           <tr>
             <th>权限 / Permission</th>
+            <th>授权方式 / Grant Mode</th>
             <th>用途说明 / Purpose</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td><code>sidePanel</code></td>
-            <td>在 Chrome 原生侧边栏渲染插件界面，并响应点击工具栏图标打开。</td>
+            <td>必需 / Required</td>
+            <td>在 Chrome 原生侧边栏渲染插件界面，并响应点击工具栏图标或 <code>https://lalyvip.com/*</code> 快捷按钮打开。</td>
           </tr>
           <tr>
             <td><code>storage</code></td>
-            <td>保存用户偏好、公开数据源缓存、离线收藏、本地便签与领取日历数据。</td>
+            <td>必需 / Required</td>
+            <td>保存界面偏好、公开数据源缓存、离线收藏、本地便签、收纳分组、内存冻结配置、提醒、订阅、本地小游戏钱包与领取日历数据。</td>
           </tr>
           <tr>
             <td><code>alarms</code></td>
-            <td>后台每 5 分钟检查一次公开必抢线索列表，仅用于更新图标上的 <code>+N</code> 新消息角标。</td>
+            <td>必需 / Required</td>
+            <td>包含三类受控调度：(1) 后台轮询 <code>https://lalyvip.com/deal/api/plugin/pulse</code>（默认每 5 分钟一次，受 <code>https://lalyvip.com/plugin/channels.json</code> 控制）以更新图标 <code>+N</code> 角标；(2) 仅当存在生效中的本地提醒时，使用一次性北京时间（CST）<code>when</code> 精准闹钟（<code>laly-reminders-check</code>），0 条提醒时后台唤醒次数为 0；(3) 仅在用户授予 <code>tabs</code> 权限<strong>且</strong>开启自动冻页（<code>autoFreezeMinutes &gt; 0</code>）时，才运行条件性后台清理闹钟 <code>laly-tab-freezer-sweep</code>。</td>
           </tr>
           <tr>
             <td><code>identity</code></td>
-            <td>调用 Chrome 原生 <code>launchWebAuthFlow</code> 安全完成 <code>lalyvip.com</code> OAuth 2.0 PKCE 登录流程。</td>
+            <td>必需 / Required</td>
+            <td>调用 Chrome 原生 <code>launchWebAuthFlow</code> 安全完成 <code>https://lalyvip.com/account</code> 的 OAuth 2.0 PKCE 登录流程。</td>
           </tr>
           <tr>
-            <td><code>bookmarks</code><br />（按需可选权限）</td>
-            <td>仅在用户打开书签管理或主动把标签/收藏写入书签文件夹时申请，用于纯本地读取与管理 Chrome 书签树。</td>
+            <td><code>activeTab</code></td>
+            <td>必需 / Required</td>
+            <td>仅在用户主动触发网页双语翻译或划词翻译时临时获得当前活动标签页的脚本访问权，避免申请 <code>&lt;all_urls&gt;</code> 全局权限，绝不在后台自动扫描或上报浏览历史。</td>
           </tr>
           <tr>
-            <td><code>favicon</code><br />（按需可选权限）</td>
-            <td>随 <code>bookmarks</code> 按需申请，用于通过 Chrome 本地 <code>/_favicon/</code> 接口展示书签网站图标。</td>
+            <td><code>scripting</code></td>
+            <td>必需 / Required</td>
+            <td>在用户主动触发翻译时向当前活动标签页按需注入本地双语翻译脚本（<code>page-translate.js</code>），仅对视口可见段落渲染双语对照（<code>&lt;span class=&quot;laly-bi-trans&quot;&gt;</code>）或划词弹窗，一键关闭时无损移除全部注入节点。</td>
           </tr>
           <tr>
-            <td><code>tabs</code><br />（按需可选权限）</td>
-            <td>仅在用户授权「标签收纳」或「内存冻结」时申请，用于本地读取、冻结（<code>discard</code>）、唤醒切换、收纳与恢复标签页，绝不上传 URL 或标题。</td>
+            <td><code>contextMenus</code></td>
+            <td>必需 / Required</td>
+            <td>在浏览器右键菜单注册「Laly 翻译选中文本」与「Laly 双语翻译当前页面（开/关）」入口，供用户显式主动触发翻译。</td>
           </tr>
           <tr>
-            <td><code>tabGroups</code><br />（按需可选权限）</td>
-            <td>随 <code>tabs</code> 按需申请，用于在「内存冻结」中本地展示 Chrome 原生标签组结构并支持拖拽分组。</td>
+            <td><code>bookmarks</code></td>
+            <td>按需可选 / Optional (On-Demand, 安装时未授权)</td>
+            <td>安装时不申请；仅在用户主动授权书签功能、将标签/收纳链接存为书签，或将收藏导出至本地「Laly 收藏」文件夹时申请，纯本地读取与管理 Chrome 书签树。</td>
+          </tr>
+          <tr>
+            <td><code>favicon</code></td>
+            <td>按需可选 / Optional (On-Demand, 安装时未授权)</td>
+            <td>安装时不申请；随 <code>bookmarks</code> 按需申请，用于通过 Chrome 本地 <code>/_favicon/</code> 接口展示书签网站图标。</td>
+          </tr>
+          <tr>
+            <td><code>tabs</code></td>
+            <td>按需可选 / Optional (On-Demand, 安装时未授权)</td>
+            <td>安装时不申请；仅在用户授权「标签收纳（Tab Stash）」或「内存冻结（Tab Freezer）」时申请，用于本地读取、冻结（<code>discard</code>）、唤醒切换、收纳与恢复标签页，默认不上传任何 URL 或标题。</td>
+          </tr>
+          <tr>
+            <td><code>tabGroups</code></td>
+            <td>按需可选 / Optional (On-Demand, 安装时未授权)</td>
+            <td>安装时不申请；随 <code>tabs</code> 按需申请，用于在「内存冻结」中本地展示 Chrome 原生标签组结构并支持拖拽分组。</td>
+          </tr>
+          <tr>
+            <td><code>notifications</code></td>
+            <td>按需可选 / Optional (On-Demand, 安装时未授权)</td>
+            <td>安装时不申请；仅在用户于扩展设置中主动开启桌面弹窗提醒时申请，用于在非免打扰时段聚合推送福利、重置、到期提醒与订阅续费通知。</td>
           </tr>
           <tr>
             <td><code>host_permissions</code><br /><code>https://lalyvip.com/*</code><br /><code>https://halo.lalyvip.com/*</code></td>
-            <td>仅访问自家门户公开数据 API、博客 API 以及已登录账号的个人收藏/打卡同步接口。</td>
+            <td>必需 / Required</td>
+            <td>仅访问自家门户公开数据/脉冲/频道接口（<code>/deal/api/plugin/pulse</code>、<code>/plugin/channels.json</code>）、Halo 只读博客聚合（<code>/deal/api/blog/feed</code> 及其回退源 <code>halo.lalyvip.com</code>），以及已登录账号的收藏、关注、打卡、提醒、订阅、偏好、通知、授权设备与按需脱敏快照同步接口。</td>
           </tr>
           <tr>
-            <td><code>content_scripts</code><br />（仅 <code>lalyvip.com</code> 域）</td>
-            <td>在用户访问自家导航站与账号中心时，双向同步网页端与插件端的登录态及站点收藏。</td>
+            <td><code>optional_host_permissions</code><br /><code>https://*/*</code><br /><code>http://*/*</code></td>
+            <td>按需可选 / Optional (On-Demand, 安装时未授权)</td>
+            <td>安装时不申请；仅当用户在侧边栏主动点击「双语对照 / 整文替换 / 小段点译 / 取网页选中」按钮时按需弹窗申请，用于直接对当前任意浏览标签页注入 <code>page-translate.js</code>（无需每次右键激活 <code>activeTab</code>），绝不在后台扫描或上报浏览历史，可随时在 Chrome 扩展设置中撤销。</td>
+          </tr>
+          <tr>
+            <td><code>content_scripts</code><br /><code>https://lalyvip.com/*</code></td>
+            <td>必需 / Required（仅精确域，无通配符）</td>
+            <td>仅在用户访问 <code>https://lalyvip.com/*</code> 时注入，用于与网页端双向桥接登录态变更、偏好同步及已授权的本地书签/标签读取与频道状态请求。</td>
           </tr>
         </tbody>
       </table>
@@ -224,7 +268,7 @@
     <section class="card">
       <h2>6. 数据删除与联系 / Data Deletion &amp; Contact</h2>
       <p>
-        您随时可以退出登录或卸载本扩展，浏览器本地数据将立即随扩展清除；如需注销或删除云端同步记录，可通过 <a href="https://lalyvip.com/account">https://lalyvip.com/account</a> 或项目 GitHub 仓库 Issue 联系维护者。
+        您随时可以在左上角账号抽屉退出登录、在 Chrome 扩展管理页撤销可选浏览器权限，或卸载本扩展以立即清除全部本地存储（<code>chrome.storage.local</code> 与 <code>IndexedDB</code>）；如需注销或删除云端同步记录，可通过 <a href="https://lalyvip.com/account">https://lalyvip.com/account</a> 或项目仓库 Issue 联系维护者。
       </p>
     </section>
   </div>

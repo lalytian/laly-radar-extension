@@ -9,6 +9,11 @@ import {
   syncFavoritesBatchToChromeBookmarks,
   syncSingleFavoriteToChromeBookmark,
 } from '../src/features/browser-bookmarks/bookmarkSync';
+import {
+  createBookmarksFromDrop,
+  pickDefaultBookmarkFolderId,
+  resolveExternalDropDestination,
+} from '../src/features/browser-bookmarks/bookmarksDropOps';
 import { storageRemove } from '../src/lib/cache';
 import { safeUrl } from '../src/lib/format';
 import { extractHostname } from '../src/lib/vendorIcons';
@@ -744,5 +749,45 @@ describe('browser-bookmarks CRUD, safe deletion & live sync events (F14)', () =>
       })
     );
     expect(html).toContain('data-testid="bookmark-save-popover"');
+  });
+
+  it('resolves external drop destinations and sequentially inserts dropped links into Chrome Bookmarks', async () => {
+    const mock = createChromeMock();
+    vi.stubGlobal('chrome', mock.chrome);
+
+    const tree = normalizeBookmarkTree(createSampleChromeTree());
+    expect(resolveExternalDropDestination(tree, tree.byId.get('10')!, 'inside')).toEqual({
+      parentId: '10',
+    });
+    expect(resolveExternalDropDestination(tree, tree.byId.get('102')!, 'after')).toEqual({
+      parentId: '10',
+      index: 2,
+    });
+    expect(resolveExternalDropDestination(tree, tree.byId.get('20')!, 'inside')).toBeNull();
+    expect(pickDefaultBookmarkFolderId(tree, null)).toBe('1');
+
+    const res = await createBookmarksFromDrop(
+      {
+        sourceKind: 'open_tab',
+        items: [
+          { url: 'https://drop1.example.com/', title: 'Drop 1', tabId: 51, source: 'open_tab' },
+          { url: 'https://drop2.example.com/', title: 'Drop 2', tabId: 52, source: 'open_tab' },
+        ],
+      },
+      { parentId: '10', index: 1 }
+    );
+    expect(res).toEqual({ created: 2, failed: 0, targetFolderId: '10' });
+    expect(mock.chrome.bookmarks.create).toHaveBeenNthCalledWith(1, {
+      parentId: '10',
+      title: 'Drop 1',
+      url: 'https://drop1.example.com/',
+      index: 1,
+    });
+    expect(mock.chrome.bookmarks.create).toHaveBeenNthCalledWith(2, {
+      parentId: '10',
+      title: 'Drop 2',
+      url: 'https://drop2.example.com/',
+      index: 2,
+    });
   });
 });

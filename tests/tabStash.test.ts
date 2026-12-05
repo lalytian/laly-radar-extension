@@ -32,11 +32,20 @@ import {
   saveStashGroups,
   saveTabStashPrefs,
   stashCurrentWindowTabs,
+  stashDroppedItems,
   stashSelectedTabs,
+  stashWholeChromeGroup,
+  consolidateChromeHibernateGroups,
+  convertHibernatedGroupToColdStash,
+  reconcileHibernatedGroups,
   toggleStashGroupLock,
   type OpenStashableTab,
   type StashGroup,
 } from '../src/features/tab-stash';
+import { StashChromeGroupsBar } from '../src/features/tab-stash/StashChromeGroupsBar';
+import { StashGroupCard } from '../src/features/tab-stash/StashGroupCard';
+import { STASH_COPY } from '../src/features/tab-stash/stashCopy';
+import { UNIFIED_HIBERNATE_GROUP_TITLE, hibernateTabsInBrowser } from '../src/features/tab-stash/stashHibernateOps';
 import { storageRemove } from '../src/lib/cache';
 
 function createChromeStorageMock(initialData: Record<string, unknown> = {}) {
@@ -108,6 +117,7 @@ describe('tab-stash/storage sanitization & error handling', () => {
     expect(sanitizeTabStashPrefs({ removeOnRestore: false, dedupeOnStash: 'yes' })).toEqual({
       removeOnRestore: false,
       dedupeOnStash: true,
+      stashMode: 'hibernate',
     });
 
     createChromeStorageMock();
@@ -120,6 +130,7 @@ describe('tab-stash/storage sanitization & error handling', () => {
     expect(await loadTabStashPrefs()).toEqual({
       removeOnRestore: false,
       dedupeOnStash: true,
+      stashMode: 'hibernate',
     });
     expect(await loadStashGroups()).toEqual([]);
 
@@ -127,6 +138,7 @@ describe('tab-stash/storage sanitization & error handling', () => {
     expect(savedPrefs).toEqual({
       removeOnRestore: false,
       dedupeOnStash: false,
+      stashMode: 'hibernate',
     });
   });
 
@@ -158,6 +170,7 @@ describe('tab-stash/storage sanitization & error handling', () => {
     expect(await loadTabStashPrefs()).toEqual({
       removeOnRestore: false,
       dedupeOnStash: false,
+      stashMode: 'hibernate',
     });
   });
 
@@ -336,7 +349,7 @@ describe('tab-stash/stashApi restricted URLs, modes & anti-close guard', () => {
     expect(isTabEligibleForStash(tabs[4], 'others')).toBe(true);
 
     const { create, remove } = createTabsChromeMock(tabs);
-    const res = await stashCurrentWindowTabs('others', { now: 1700000001000 });
+    const res = await stashCurrentWindowTabs('others', { now: 1700000001000, stashMode: 'close' });
 
     expect(res.stashedCount).toBe(2);
     expect(res.skippedPinnedCount).toBe(1);
@@ -358,7 +371,7 @@ describe('tab-stash/stashApi restricted URLs, modes & anti-close guard', () => {
     ];
     const { storageMock, create, remove } = createTabsChromeMock(tabs);
 
-    const res = await stashCurrentWindowTabs('all', { now: 1700000002000 });
+    const res = await stashCurrentWindowTabs('all', { now: 1700000002000, stashMode: 'close' });
 
     expect(res.createdSafetyTab).toBe(true);
     expect(res.stashedCount).toBe(2);
@@ -378,7 +391,7 @@ describe('tab-stash/stashApi restricted URLs, modes & anti-close guard', () => {
       { id: 1, windowId: 5, active: true, pinned: false, url: 'https://a.example.com', title: 'A' },
       { id: 2, windowId: 5, active: false, pinned: true, url: 'https://pinned.example.com', title: 'Pinned' },
     ]);
-    const resPinned = await stashCurrentWindowTabs('all');
+    const resPinned = await stashCurrentWindowTabs('all', { stashMode: 'close' });
     expect(resPinned.createdSafetyTab).toBe(false);
     expect(createWithPinned).not.toHaveBeenCalled();
     expect(removeWithPinned).toHaveBeenCalledWith([1]);
@@ -387,7 +400,7 @@ describe('tab-stash/stashApi restricted URLs, modes & anti-close guard', () => {
       { id: 3, windowId: 5, active: true, pinned: false, url: 'chrome://settings', title: 'Settings' },
       { id: 4, windowId: 5, active: false, pinned: true, url: 'https://pin.example.com', title: 'Pin' },
     ]);
-    const resNone = await stashCurrentWindowTabs('all');
+    const resNone = await stashCurrentWindowTabs('all', { stashMode: 'close' });
     expect(resNone.stashedCount).toBe(0);
     expect(resNone.closedCount).toBe(0);
     expect(resNone.group).toBeNull();
@@ -417,7 +430,7 @@ describe('tab-stash/stashApi restricted URLs, modes & anti-close guard', () => {
       },
     });
 
-    await expect(stashCurrentWindowTabs('all')).rejects.toBeInstanceOf(StashStorageError);
+    await expect(stashCurrentWindowTabs('all', { stashMode: 'close' })).rejects.toBeInstanceOf(StashStorageError);
     expect(create).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
   });
@@ -560,7 +573,7 @@ describe('tab-stash/stashApi group CRUD, lock invariant, restore, search & dedup
       }
     );
 
-    const dedupedRes = await stashCurrentWindowTabs('all', { now: 1700000005000 });
+    const dedupedRes = await stashCurrentWindowTabs('all', { now: 1700000005000, stashMode: 'close' });
     expect(dedupedRes.stashedCount).toBe(1);
     expect(dedupedRes.skippedDuplicateCount).toBe(2);
     expect(dedupedRes.closedCount).toBe(3);
@@ -580,7 +593,7 @@ describe('tab-stash/stashApi group CRUD, lock invariant, restore, search & dedup
         }
       );
 
-    const allDupRes = await stashCurrentWindowTabs('all');
+    const allDupRes = await stashCurrentWindowTabs('all', { stashMode: 'close' });
     expect(allDupRes.group).toBeNull();
     expect(allDupRes.stashedCount).toBe(0);
     expect(allDupRes.skippedDuplicateCount).toBe(1);
@@ -601,7 +614,7 @@ describe('tab-stash/stashApi group CRUD, lock invariant, restore, search & dedup
         [TAB_STASH_PREFS_STORAGE_KEY]: { removeOnRestore: true, dedupeOnStash: false },
       }
     );
-    const noDedupeRes = await stashCurrentWindowTabs('all');
+    const noDedupeRes = await stashCurrentWindowTabs('all', { stashMode: 'close' });
     expect(noDedupeRes.stashedCount).toBe(2);
     expect(noDedupeRes.skippedDuplicateCount).toBe(0);
   });
@@ -861,7 +874,7 @@ describe('tab-stash/TabStashView SSR & permission gate', () => {
             error: null,
           },
           initialGroups: sampleGroups,
-          initialPrefs: { removeOnRestore: true, dedupeOnStash: true },
+          initialPrefs: { removeOnRestore: true, dedupeOnStash: true, stashMode: 'close' },
         })
       );
 
@@ -909,7 +922,7 @@ describe('tab-stash/TabStashView SSR & permission gate', () => {
         },
         initialGroups: sampleGroups,
         initialOpenTabs: openTabsFixture,
-        initialPrefs: { removeOnRestore: true, dedupeOnStash: true },
+        initialPrefs: { removeOnRestore: true, dedupeOnStash: true, stashMode: 'close' },
       })
     );
     expect(withOpenHtml).toContain('data-testid="stash-open-tab-11"');
@@ -934,7 +947,7 @@ describe('tab-stash/TabStashView SSR & permission gate', () => {
     expect(openList[0].active).toBe(true);
 
     // Selecting subset [2] leaves tab 1 open (no safety tab needed)
-    const subRes = await stashSelectedTabs([2], { now: 1700000100000 });
+    const subRes = await stashSelectedTabs([2], { now: 1700000100000, stashMode: 'close' });
     expect(subRes.stashedCount).toBe(1);
     expect(subRes.closedCount).toBe(1);
     expect(subRes.createdSafetyTab).toBe(false);
@@ -1018,5 +1031,521 @@ describe('tab-stash/TabStashView SSR & permission gate', () => {
     expect(removeRes.keptLockedGroups).toBe(1);
     expect(removeRes.groups.map((g) => g.id)).toEqual(['g-locked']);
     expect(mock.create).toHaveBeenCalledTimes(6);
+  });
+});
+
+describe('tab-stash/hibernate keep-session & drop ops', () => {
+  beforeEach(async () => {
+    await storageRemove(TAB_STASH_GROUPS_STORAGE_KEY);
+    await storageRemove(TAB_STASH_PREFS_STORAGE_KEY);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('stashes in hibernate mode with collapsed tab group, tracks discard()-replaced tabId, wakes in-place, and deletes without closing (Strategy A)', async () => {
+    const storageMock = createChromeStorageMock({
+      [TAB_STASH_PREFS_STORAGE_KEY]: {
+        removeOnRestore: true,
+        dedupeOnStash: true,
+        stashMode: 'hibernate',
+      },
+    });
+    const liveUrlById = new Map<number, string>([
+      [101, 'https://app.example.com/inbox'],
+      [102, 'https://docs.example.com/'],
+      [103, 'https://keep.example.com/'],
+    ]);
+    const remove = vi.fn(async (ids: number | number[]) => {
+      for (const id of Array.isArray(ids) ? ids : [ids]) liveUrlById.delete(id);
+    });
+    const create = vi.fn(async (props: chrome.tabs.CreateProperties) => ({
+      id: 999,
+      windowId: props.windowId ?? 1,
+      active: Boolean(props.active),
+      url: props.url ?? 'chrome://newtab/',
+    }));
+    const group = vi.fn(async () => 55);
+    const ungroup = vi.fn(async () => undefined);
+    const update = vi.fn(async () => ({}));
+    const get = vi.fn(async (tabId: number) => {
+      const url = liveUrlById.get(tabId);
+      if (!url) throw new Error('No tab with id');
+      return { id: tabId, windowId: 1, url, discarded: true };
+    });
+    const discard = vi.fn(async (oldId: number) => {
+      const replacedId = oldId + 1000;
+      const prevUrl = liveUrlById.get(oldId) ?? 'https://live.example.com/';
+      liveUrlById.delete(oldId);
+      liveUrlById.set(replacedId, prevUrl);
+      return { id: replacedId, discarded: true };
+    });
+    const tabGroupsUpdate = vi.fn(async () => ({ id: 55, collapsed: true }));
+
+    vi.stubGlobal('chrome', {
+      storage: { local: { get: storageMock.get, set: storageMock.set } },
+      tabs: {
+        query: vi.fn(async () => [
+          { id: 101, windowId: 1, active: true, pinned: false, url: 'https://app.example.com/inbox', title: 'Inbox' },
+          { id: 102, windowId: 1, active: false, pinned: false, url: 'https://docs.example.com/', title: 'Docs' },
+          { id: 103, windowId: 1, active: false, pinned: false, url: 'https://keep.example.com/', title: 'Keep' },
+        ]),
+        create,
+        remove,
+        group,
+        ungroup,
+        update,
+        get,
+        discard,
+      },
+      tabGroups: { update: tabGroupsUpdate },
+    });
+
+    const res = await stashSelectedTabs([101, 102], { stashMode: 'hibernate', now: 1700000100000 });
+    expect(res.stashedCount).toBe(2);
+    expect(res.hibernatedCount).toBe(2);
+    expect(res.closedCount).toBe(0);
+    expect(res.chromeGroupId).toBe(55);
+    expect(remove).not.toHaveBeenCalled();
+    expect(group).toHaveBeenCalledWith({ tabIds: [101, 102], createProperties: { windowId: 1 } });
+    expect(tabGroupsUpdate).toHaveBeenCalledWith(55, expect.objectContaining({ collapsed: true }));
+
+    const savedGroup = res.group!;
+    expect(savedGroup.hibernated).toBe(true);
+    expect(savedGroup.chromeGroupId).toBe(55);
+    expect(savedGroup.tabs.map((t) => [t.liveTabId, t.hibernated])).toEqual([
+      [1101, true],
+      [1102, true],
+    ]);
+
+    // Wake first hibernated item in-place (calls chrome.tabs.update with replaced ID, not tabs.create)
+    const item1 = savedGroup.tabs[0];
+    const wakeRes = await restoreStashItem(savedGroup.id, item1.id, true);
+    expect(wakeRes.restoredCount).toBe(1);
+    expect(create).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledWith(1101, { active: true });
+    expect(ungroup).toHaveBeenCalledWith(1101);
+
+    // Strategy A delete on remaining hibernated item: ungroups live tab, NEVER closes browser tab
+    const item2 = wakeRes.groups[0].tabs[0];
+    const delRes = await deleteStashItem(savedGroup.id, item2.id);
+    expect(delRes.deleted).toBe(true);
+    expect(delRes.groups).toEqual([]);
+    expect(ungroup).toHaveBeenCalledWith([1102]);
+    expect(remove).not.toHaveBeenCalled();
+
+    // Closed-tab fallback when reconciling or restoring stale liveTabId
+    await saveStashGroups([
+      {
+        id: 'grp-stale',
+        name: 'Stale',
+        createdAt: 1700000200000,
+        locked: false,
+        hibernated: true,
+        chromeGroupId: 55,
+        tabs: [
+          {
+            id: 't-gone',
+            url: 'https://gone.example.com/',
+            title: 'Gone',
+            stashedAt: 1700000200000,
+            liveTabId: 99999,
+            hibernated: true,
+          },
+        ],
+      },
+    ]);
+    const reconciled = await reconcileHibernatedGroups();
+    expect(reconciled.changed).toBe(true);
+    expect(reconciled.groups[0].hibernated).toBeFalsy();
+    expect(reconciled.groups[0].tabs[0].liveTabId).toBeUndefined();
+    const fallbackRestore = await restoreStashItem('grp-stale', 't-gone', true);
+    expect(fallbackRestore.restoredCount).toBe(1);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('stashes dropped items into new or existing unlocked groups, rejects locked groups, and respects dedupe', async () => {
+    const storageMock = createChromeStorageMock({
+      [TAB_STASH_GROUPS_STORAGE_KEY]: [
+        {
+          id: 'grp-locked',
+          name: 'Locked',
+          createdAt: 1700000000000,
+          locked: true,
+          tabs: [
+            { id: 't-existing', url: 'https://existing.example.com/', title: 'Existing', stashedAt: 1700000000000 },
+          ],
+        },
+        {
+          id: 'grp-open',
+          name: 'Reading',
+          createdAt: 1700000001000,
+          locked: false,
+          tabs: [
+            { id: 't-read', url: 'https://read.example.com/', title: 'Read', stashedAt: 1700000001000 },
+          ],
+        },
+      ],
+      [TAB_STASH_PREFS_STORAGE_KEY]: { removeOnRestore: true, dedupeOnStash: true, stashMode: 'close' },
+    });
+    const remove = vi.fn(async () => undefined);
+    vi.stubGlobal('chrome', {
+      storage: { local: { get: storageMock.get, set: storageMock.set } },
+      tabs: {
+        query: vi.fn(async () => [
+          { id: 301, windowId: 1, active: false, pinned: false, url: 'https://fresh.example.com/', title: 'Fresh Live' },
+          { id: 302, windowId: 1, active: true, pinned: false, url: 'https://stay.example.com/', title: 'Stay' },
+        ]),
+        create: vi.fn(async () => ({ id: 400 })),
+        remove,
+      },
+    });
+
+    const lockedRes = await stashDroppedItems(
+      [{ url: 'https://fresh.example.com/', title: 'Fresh', source: 'external_url' }],
+      { targetGroupId: 'grp-locked' }
+    );
+    expect(lockedRes.ok).toBe(false);
+    expect(lockedRes.reason).toBe('locked');
+
+    // Dedupe skips existing URL; fresh live tab matched + closed in 'close' mode inside target unlocked group
+    const appendRes = await stashDroppedItems(
+      [
+        { url: 'https://existing.example.com/', title: 'Dup', source: 'external_url' },
+        { url: 'https://fresh.example.com/', title: 'Fresh', source: 'external_url' },
+      ],
+      { targetGroupId: 'grp-open', stashMode: 'close' }
+    );
+    expect(appendRes.ok).toBe(true);
+    expect(appendRes.addedCount).toBe(1);
+    expect(appendRes.skippedDuplicateCount).toBe(1);
+    expect(appendRes.closedCount).toBe(1);
+    expect(remove).toHaveBeenCalledWith([301]);
+    expect(appendRes.group?.tabs.length).toBe(2);
+  });
+
+  it('prevents self-group duplication, moves unlocked stashed items cleanly, blocks already-hibernated re-stash even with dedupe off, and renders renamed button copy', async () => {
+    const storageMock = createChromeStorageMock({
+      [TAB_STASH_GROUPS_STORAGE_KEY]: [
+        {
+          id: 'grp-hib',
+          name: 'Hibernated',
+          createdAt: 1700000000000,
+          locked: false,
+          hibernated: true,
+          chromeGroupId: 77,
+          tabs: [
+            {
+              id: 't-hib-1',
+              url: 'https://qiniu.example.com/1',
+              title: 'Qiniu 1',
+              stashedAt: 1700000000000,
+              liveTabId: 501,
+              hibernated: true,
+            },
+            {
+              id: 't-hib-2',
+              url: 'https://qiniu.example.com/2',
+              title: 'Qiniu 2',
+              stashedAt: 1700000000000,
+              liveTabId: 502,
+              hibernated: true,
+            },
+          ],
+        },
+        {
+          id: 'grp-dest',
+          name: 'Dest',
+          createdAt: 1700000001000,
+          locked: false,
+          tabs: [
+            { id: 't-dest-1', url: 'https://dest.example.com/', title: 'Dest', stashedAt: 1700000001000 },
+          ],
+        },
+      ],
+      [TAB_STASH_PREFS_STORAGE_KEY]: { removeOnRestore: true, dedupeOnStash: false, stashMode: 'hibernate' },
+    });
+    const remove = vi.fn(async () => undefined);
+    const discard = vi.fn(async (id: number) => ({ id, discarded: true }));
+    const group = vi.fn(async () => 88);
+    vi.stubGlobal('chrome', {
+      storage: { local: { get: storageMock.get, set: storageMock.set } },
+      tabs: {
+        query: vi.fn(async () => [
+          { id: 501, windowId: 1, active: false, pinned: false, url: 'https://qiniu.example.com/1', title: 'Qiniu 1' },
+          { id: 503, windowId: 1, active: true, pinned: false, url: 'https://active.example.com/', title: 'Active' },
+        ]),
+        create: vi.fn(async () => ({ id: 900 })),
+        remove,
+        discard,
+        group,
+      },
+      tabGroups: { update: vi.fn(async () => ({})) },
+    });
+
+    // 1. Open tabs list excludes already-hibernated liveTabId 501
+    const openTabs = await listStashableCurrentWindowTabs();
+    expect(openTabs.map((t) => t.id)).toEqual([503]);
+
+    // 2. Re-stashing non-active tabs when dedupe=false skips already-hibernated tab 501 instead of duplicating infinitely
+    // With tab 503 active and 501 already hibernated, stashOthers creates 0 duplicates
+    const restashOthers = await stashCurrentWindowTabs('others', { dedupe: false, stashMode: 'hibernate' });
+    expect(restashOthers.stashedCount).toBe(0);
+
+    // Also dropping open_tab with liveTabId=501 when dedupe=false skips it
+    const redropHib = await stashDroppedItems(
+      [{ url: 'https://qiniu.example.com/1', title: 'Qiniu 1', tabId: 501, source: 'open_tab' }],
+      { dedupe: false, stashMode: 'hibernate' }
+    );
+    expect(redropHib.ok).toBe(false);
+    expect(redropHib.skippedDuplicateCount).toBe(1);
+
+    // 3. Dropping a stashed item onto its OWN group is a no-op even with dedupe=false
+    const selfDrop = await stashDroppedItems(
+      [
+        {
+          url: 'https://qiniu.example.com/1',
+          title: 'Qiniu 1',
+          tabId: 501,
+          source: 'stashed_item',
+          stashGroupId: 'grp-hib',
+          stashItemId: 't-hib-1',
+        },
+      ],
+      { targetGroupId: 'grp-hib', dedupe: false }
+    );
+    expect(selfDrop.ok).toBe(false);
+    expect(selfDrop.reason).toBe('empty');
+
+    // 4. Moving a stashed item from grp-hib into grp-dest works even with dedupe=true & preserves hibernated liveTabId
+    const moveToDest = await stashDroppedItems(
+      [
+        {
+          url: 'https://qiniu.example.com/1',
+          title: 'Qiniu 1',
+          tabId: 501,
+          source: 'stashed_item',
+          stashGroupId: 'grp-hib',
+          stashItemId: 't-hib-1',
+        },
+      ],
+      { targetGroupId: 'grp-dest', dedupe: true }
+    );
+    expect(moveToDest.ok).toBe(true);
+    expect(moveToDest.groups.find((g) => g.id === 'grp-hib')?.tabs.map((t) => t.id)).toEqual(['t-hib-2']);
+    expect(moveToDest.groups.find((g) => g.id === 'grp-dest')?.tabs.map((t) => t.id)).toEqual([
+      't-dest-1',
+      't-hib-1',
+    ]);
+    expect(moveToDest.groups.find((g) => g.id === 'grp-dest')?.hibernated).toBe(true);
+    expect(remove).not.toHaveBeenCalled();
+    expect(discard).not.toHaveBeenCalled();
+
+    // 5. Moving last item from grp-hib into a new group removes now-empty grp-hib cleanly
+    const moveLastToNew = await stashDroppedItems(
+      [
+        {
+          url: 'https://qiniu.example.com/2',
+          title: 'Qiniu 2',
+          tabId: 502,
+          source: 'stashed_item',
+          stashGroupId: 'grp-hib',
+          stashItemId: 't-hib-2',
+        },
+      ],
+      { dedupe: true }
+    );
+    expect(moveLastToNew.ok).toBe(true);
+    expect(moveLastToNew.groups.find((g) => g.id === 'grp-hib')).toBeUndefined();
+
+    // 6. Renamed zh button copy
+    const zhHtml = renderToStaticMarkup(
+      React.createElement(TabStashView, {
+        lang: 'zh',
+        isActive: true,
+        initialPermState: { checked: true, tabs: true, tabGroups: true, granted: true, error: null },
+        initialGroups: [],
+        initialPrefs: { removeOnRestore: true, dedupeOnStash: true, stashMode: 'close' },
+      })
+    );
+    expect(zhHtml).toContain('收纳除当前页');
+    expect(zhHtml).not.toContain('收纳非活跃');
+    expect(zhHtml).toContain('保态休眠: 关');
+    expect(zhHtml).not.toContain('data-testid="stash-hibernate-mode-banner"');
+
+    const hibHtml = renderToStaticMarkup(
+      React.createElement(TabStashView, {
+        lang: 'zh',
+        isActive: true,
+        initialPermState: { checked: true, tabs: true, tabGroups: true, granted: true, error: null },
+        initialGroups: [],
+        initialPrefs: { removeOnRestore: true, dedupeOnStash: true, stashMode: 'hibernate' },
+      })
+    );
+    expect(hibHtml).toContain('保态休眠: 开');
+    expect(hibHtml).toContain('data-testid="stash-hibernate-mode-banner"');
+    expect(hibHtml).toContain('松手新建保态休眠分组');
+  });
+
+  it('reuses unified hibernate group, consolidates legacy 📦 groups, archives whole user Chrome groups, and converts to cold stash', async () => {
+    const storageMock = createChromeStorageMock();
+    const tabGroupsUpdate = vi.fn(async () => ({}));
+    const tabsGroup = vi.fn(async (opts: { groupId?: number }) => opts.groupId ?? 701);
+    const tabsRemove = vi.fn(async () => undefined);
+    const tabsCreate = vi.fn(async () => ({ id: 999 }));
+    const tabsDiscard = vi.fn(async (id: number) => ({ id, discarded: true }));
+
+    // 1. hibernateTabsInBrowser reuses existing legacy 📦 12-05 group & normalizes title
+    vi.stubGlobal('chrome', {
+      storage: { local: { get: storageMock.get, set: storageMock.set } },
+      tabs: {
+        query: vi.fn(async () => [
+          { id: 801, windowId: 1, active: false, pinned: false, url: 'https://a.example.com', title: 'A', groupId: 701 },
+          { id: 802, windowId: 1, active: false, pinned: false, url: 'https://b.example.com', title: 'B', groupId: -1 },
+          { id: 803, windowId: 1, active: true, pinned: false, url: 'https://c.example.com', title: 'C', groupId: -1 },
+        ]),
+        group: tabsGroup,
+        discard: tabsDiscard,
+        create: tabsCreate,
+        remove: tabsRemove,
+      },
+      tabGroups: {
+        query: vi.fn(async () => [{ id: 701, windowId: 1, title: '📦 12-05', collapsed: true, color: 'grey' }]),
+        update: tabGroupsUpdate,
+      },
+    });
+
+    const hibReuse = await hibernateTabsInBrowser(
+      chrome.tabs,
+      [
+        { id: 802, windowId: 1, active: false },
+        { id: 803, windowId: 1, active: true },
+      ] as chrome.tabs.Tab[],
+      [{ id: 802, windowId: 1, active: false }]
+    );
+    expect(hibReuse.chromeGroupId).toBe(701);
+    expect(tabsGroup).toHaveBeenCalledWith({ tabIds: [802], groupId: 701 });
+    expect(tabGroupsUpdate).toHaveBeenCalledWith(701, {
+      collapsed: true,
+      title: UNIFIED_HIBERNATE_GROUP_TITLE,
+      color: 'grey',
+    });
+
+    // 2. consolidateChromeHibernateGroups merges 📦 12-05 x2 + 📦 12-04 & adopts untracked tabs
+    storageMock.store.set(TAB_STASH_GROUPS_STORAGE_KEY, [
+      {
+        id: 'grp-tracked',
+        name: '',
+        createdAt: 1700000000000,
+        locked: false,
+        hibernated: true,
+        chromeGroupId: 701,
+        tabs: [{ id: 'it-1', url: 'https://tracked.example.com/', title: 'Tracked', stashedAt: 1700000000000, liveTabId: 801, hibernated: true }],
+      },
+    ]);
+    vi.stubGlobal('chrome', {
+      storage: { local: { get: storageMock.get, set: storageMock.set } },
+      tabs: {
+        query: vi.fn(async () => [
+          { id: 801, windowId: 1, active: false, pinned: false, discarded: true, url: 'https://tracked.example.com/', title: 'Tracked', groupId: 701 },
+          { id: 811, windowId: 1, active: false, pinned: false, discarded: false, url: 'https://legacy.example.com/1', title: 'Legacy 1', groupId: 702 },
+          { id: 812, windowId: 1, active: false, pinned: false, discarded: true, url: 'https://work.example.com/', title: 'Work Tab', groupId: 799 },
+          { id: 813, windowId: 1, active: true, pinned: false, discarded: false, url: 'https://active.example.com/', title: 'Active', groupId: -1 },
+        ]),
+        group: tabsGroup,
+        discard: tabsDiscard,
+        create: tabsCreate,
+        remove: tabsRemove,
+      },
+      tabGroups: {
+        query: vi.fn(async () => [
+          { id: 701, windowId: 1, title: '📦 12-05', collapsed: true, color: 'grey' },
+          { id: 702, windowId: 1, title: '📦 12-04', collapsed: true, color: 'grey' },
+          { id: 799, windowId: 1, title: 'My Work Tabs', collapsed: true, color: 'blue' },
+        ]),
+        update: tabGroupsUpdate,
+      },
+    });
+
+    const consolidated = await consolidateChromeHibernateGroups();
+    expect(consolidated.mergedGroupCount).toBe(1);
+    expect(consolidated.adoptedTabCount).toBe(1);
+    expect(tabsGroup).toHaveBeenCalledWith({ tabIds: [811], groupId: 701 });
+    expect(consolidated.groups[0].name).toBe('📦 12-04');
+    expect(consolidated.groups[0].tabs[0].url).toBe('https://legacy.example.com/1');
+    expect(consolidated.groups[0].chromeGroupId).toBe(701);
+
+    // 3. stashWholeChromeGroup archives pre-existing Chrome group preserving original title
+    const wholeGroupRes = await stashWholeChromeGroup(799, 'My Work Tabs', 'close');
+    expect(wholeGroupRes.stashedCount).toBe(1);
+    expect(wholeGroupRes.groups[0].name).toBe('My Work Tabs');
+    expect(tabsRemove).toHaveBeenCalledWith([812]);
+
+    // 4. convertHibernatedGroupToColdStash closes live tab & clears hibernated flags while preserving group record
+    const coldRes = await convertHibernatedGroupToColdStash('grp-tracked');
+    expect(coldRes.closedCount).toBe(1);
+    const trackedAfterCold = coldRes.groups.find((g) => g.id === 'grp-tracked');
+    expect(trackedAfterCold?.tabs).toHaveLength(1);
+    expect(trackedAfterCold?.hibernated).toBeUndefined();
+    expect(trackedAfterCold?.tabs[0].liveTabId).toBeUndefined();
+
+    // 5. UI renders clear 打开整组 icon+label, cold-convert button, and Chrome groups consolidation bar
+    const cardHtml = renderToStaticMarkup(
+      React.createElement(StashGroupCard, {
+        group: {
+          id: 'g-ui',
+          name: '测试分组',
+          createdAt: 1700000000000,
+          locked: false,
+          hibernated: true,
+          tabs: [{ id: 'i1', url: 'https://example.com/', title: 'Ex', stashedAt: 1700000000000, hibernated: true, liveTabId: 1 }],
+        },
+        lang: 'zh',
+        copy: STASH_COPY.zh,
+        isGroupExpanded: true,
+        multiSelectMode: false,
+        groupSelectedIds: [],
+        onToggleExpand: vi.fn(),
+        onRestoreGroup: vi.fn(),
+        onToggleLock: vi.fn(),
+        onCommitRename: vi.fn(),
+        onDeleteGroup: vi.fn(),
+        onToggleItemSelect: vi.fn(),
+        onSelectAllGroupItems: vi.fn(),
+        onClearGroupSelection: vi.fn(),
+        onRestoreSelectedItems: vi.fn(),
+        onRestoreItem: vi.fn(),
+        onBookmarkItem: vi.fn(),
+        onDeleteItem: vi.fn(),
+        onConvertToCold: vi.fn(),
+      })
+    );
+    expect(cardHtml).toContain('data-testid="stash-group-restore-g-ui"');
+    expect(cardHtml).toContain('打开整组');
+    expect(cardHtml).toContain('data-testid="stash-group-cold-g-ui"');
+
+    const barHtml = renderToStaticMarkup(
+      React.createElement(StashChromeGroupsBar, {
+        lang: 'zh',
+        isActive: true,
+        stashMode: 'hibernate',
+        stashBusy: false,
+        initialChromeGroups: [
+          { id: 701, title: '📦 12-05', color: 'grey', collapsed: true, tabCount: 3, eligibleTabIds: [1, 2], isLalyHibernate: true, untrackedCount: 0 },
+          { id: 702, title: '📦 12-04', color: 'grey', collapsed: true, tabCount: 2, eligibleTabIds: [3, 4], isLalyHibernate: true, untrackedCount: 2 },
+          { id: 799, title: 'AI 调研组', color: 'blue', collapsed: true, tabCount: 4, eligibleTabIds: [5, 6], isLalyHibernate: false, untrackedCount: 0 },
+        ],
+        onGroupsMutated: vi.fn(),
+        onError: vi.fn(),
+      })
+    );
+    expect(barHtml).toContain('data-testid="stash-consolidate-hibernate-banner"');
+    expect(barHtml).toContain('data-testid="stash-consolidate-hibernate-btn"');
+    expect(barHtml).toContain('data-testid="stash-chrome-group-799"');
+    expect(barHtml).toContain('data-testid="stash-chrome-group-toggle-799"');
+    expect(barHtml).toContain('data-testid="stash-chrome-group-stash-799"');
+    expect(barHtml).toContain('整组收纳');
+    expect(barHtml).toContain('data-testid="stash-saved-groups-hint"');
   });
 });

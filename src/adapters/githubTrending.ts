@@ -1,4 +1,9 @@
 import { getCached, setCached, TRENDING_CACHE_TTL_MS } from '../lib/cache';
+import {
+  fetchAllFollows,
+  toggleUnifiedFollow,
+  type AllFollowsState,
+} from '../lib/follows';
 import { normalizeSearch, safeUrl } from '../lib/format';
 import { normalizeRepoKey } from '../lib/favorites';
 import type {
@@ -16,6 +21,7 @@ const TRENDING_CACHE_KEY = 'cache:v1:github:trending';
 
 export interface TrendingSubmissionResult {
   id?: string;
+  full_name?: string;
   status?: string;
   github?: string;
   error?: string;
@@ -42,8 +48,14 @@ interface RawTrendingProject {
 }
 
 interface RawTrendingResponse {
+  ok?: boolean;
+  data?: {
+    items?: RawTrendingProject[];
+    total?: number;
+  };
   items?: RawTrendingProject[];
   total?: number;
+  error?: string | { message?: string } | null;
 }
 
 export interface TrendingResult {
@@ -207,7 +219,20 @@ export async function fetchGithubTrending(
     throw new Error(`开源热点接口返回 HTTP ${resp.status}`);
   }
   const payload = (await resp.json()) as RawTrendingResponse;
-  const slimmed = Array.isArray(payload.items) ? payload.items.map(slimProject) : [];
+  if (payload?.ok === false) {
+    const errMsg =
+      typeof payload.error === 'string'
+        ? payload.error
+        : payload.error && typeof payload.error === 'object'
+          ? payload.error.message || '开源热点接口返回错误'
+          : '开源热点接口返回错误';
+    throw new Error(errMsg);
+  }
+  const inner =
+    payload?.data && typeof payload.data === 'object' && !Array.isArray(payload.data)
+      ? payload.data
+      : payload;
+  const slimmed = Array.isArray(inner?.items) ? inner.items.map(slimProject) : [];
   const fetchedAt = await setCached(TRENDING_CACHE_KEY, slimmed);
   const norm = normalizeTrendingItems(slimmed);
   return {
@@ -217,21 +242,73 @@ export async function fetchGithubTrending(
   };
 }
 
+function extractGithubFullName(repoUrl: string, fullName?: string): string {
+  const direct = String(fullName ?? '').trim().replace(/^\/+|\/+$/g, '');
+  if (/^[^/\s]+\/[^/\s]+$/.test(direct)) return direct;
+  try {
+    const parsed = new URL(repoUrl);
+    const parts = parsed.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0]}/${parts[1].replace(/\.git$/i, '')}`;
+    }
+  } catch {
+    // Ignore invalid URL parse
+  }
+  return direct;
+}
+
 export async function submitRepoForPublicTracking(
-  repoUrl: string
+  repoUrl: string,
+  opts: { accessToken?: string; fullName?: string } = {}
 ): Promise<TrendingSubmissionResult> {
+  const fullName = extractGithubFullName(repoUrl, opts.fullName);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (opts.accessToken) {
+    headers.Authorization = `Bearer ${opts.accessToken}`;
+  }
   const resp = await fetch(TRENDING_SUBMISSIONS_API, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     cache: 'no-store',
-    body: JSON.stringify({ url: repoUrl }),
+    body: JSON.stringify({
+      ...(fullName ? { full_name: fullName } : {}),
+      url: repoUrl,
+    }),
     signal: AbortSignal.timeout(12000),
   });
-  const data = (await resp.json().catch(() => ({}))) as TrendingSubmissionResult;
+  const json = (await resp.json().catch(() => ({}))) as {
+    ok?: boolean;
+    data?: TrendingSubmissionResult;
+    error?: string | { message?: string };
+  } & TrendingSubmissionResult;
   if (!resp.ok) {
-    throw new Error(data.error || `HTTP ${resp.status}`);
+    const errMsg =
+      typeof json.error === 'string'
+        ? json.error
+        : json.error && typeof json.error === 'object'
+          ? (json.error as { message?: string }).message || `HTTP ${resp.status}`
+          : `HTTP ${resp.status}`;
+    throw new Error(errMsg);
   }
-  return data;
+  const inner = json.data && typeof json.data === 'object' ? json.data : json;
+  return {
+    ...inner,
+    github: inner.github ?? (inner.status === 'tracked' ? 'tracked' : undefined),
+  };
+}
+
+export async function fetchFollowedGithubRepos(accessToken?: string): Promise<AllFollowsState> {
+  return fetchAllFollows(accessToken);
+}
+
+export async function toggleGithubRepoFollow(
+  fullName: string,
+  currentlyFollowing: boolean,
+  meta: { url?: string } = {},
+  accessToken?: string
+): Promise<{ keys: string[]; following: boolean; syncedCloud: boolean }> {
+  const targetId = extractGithubFullName(meta.url || `https://github.com/${fullName}`, fullName);
+  return toggleUnifiedFollow('github_repo', targetId, currentlyFollowing, accessToken);
 }
 
 export async function pollSubmissionStatus(
@@ -241,9 +318,18 @@ export async function pollSubmissionStatus(
     cache: 'no-store',
     signal: AbortSignal.timeout(10000),
   });
-  const data = (await resp.json().catch(() => ({}))) as TrendingSubmissionResult;
+  const json = (await resp.json().catch(() => ({}))) as {
+    data?: TrendingSubmissionResult;
+    error?: string | { message?: string };
+  } & TrendingSubmissionResult;
   if (!resp.ok) {
-    throw new Error(data.error || `HTTP ${resp.status}`);
+    const errMsg =
+      typeof json.error === 'string'
+        ? json.error
+        : json.error && typeof json.error === 'object'
+          ? (json.error as { message?: string }).message || `HTTP ${resp.status}`
+          : `HTTP ${resp.status}`;
+    throw new Error(errMsg);
   }
-  return data;
+  return json.data && typeof json.data === 'object' ? json.data : json;
 }

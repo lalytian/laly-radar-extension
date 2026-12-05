@@ -4,19 +4,28 @@ import { motion } from 'motion/react';
 import {
   Ban,
   Bell,
+  Bookmark,
   Cookie,
+  CreditCard,
   EyeOff,
+  Flame,
+  Gamepad2,
   Glasses,
   Headphones,
+  Layers,
   Pause,
   Play,
+  RefreshCw,
   Ribbon,
-  Truck,
+  Snowflake,
+  Sparkles,
+  StickyNote,
   Volume2,
   VolumeX,
   WandSparkles,
 } from 'lucide-react';
 import type { Lang } from '../../types/radar';
+import { GAME_PLAYABLE_IDS } from '../game-platform/gameMeta';
 import {
   PET_ACCESSORIES,
   PET_ACCESSORY_META,
@@ -26,15 +35,46 @@ import {
   type PetThemeId,
 } from './types';
 
+export type PetChannelActionId =
+  | 'deals-must-grab'
+  | 'tab-stash'
+  | 'tab-freezer'
+  | 'notes'
+  | 'bookmarks'
+  | 'subscriptions'
+  | 'mini-game';
+
+export const PET_GAME_TAB_IDS = GAME_PLAYABLE_IDS;
+
+export function getVisiblePetChannelActions(
+  enabledTabs: readonly string[]
+): { actions: PetChannelActionId[]; firstGameTab?: string } {
+  const enabledSet = new Set(enabledTabs);
+  const actions: PetChannelActionId[] = [];
+  if (enabledSet.has('deals')) actions.push('deals-must-grab');
+  if (enabledSet.has('tab-stash')) actions.push('tab-stash');
+  if (enabledSet.has('tab-freezer')) actions.push('tab-freezer');
+  if (enabledSet.has('notes')) actions.push('notes');
+  if (enabledSet.has('bookmarks')) actions.push('bookmarks');
+  if (enabledSet.has('subscriptions')) actions.push('subscriptions');
+  const firstGameTab = PET_GAME_TAB_IDS.find((id) => enabledSet.has(id));
+  if (firstGameTab) actions.push('mini-game');
+  return { actions, firstGameTab };
+}
+
 interface PetContextMenuProps {
   open: boolean;
   anchorEl: HTMLElement | null;
   lang: Lang;
   prefs: PetPrefs;
   deliveredCount: number;
+  enabledTabs?: readonly string[];
+  unreadNotifCount?: number;
   onClose: () => void;
   onTestHaul: () => void;
-  onTestNotice: () => void;
+  onPlayStunt: () => void;
+  onOpenNotifications?: () => void;
+  onChannelAction?: (action: PetChannelActionId, targetTab?: string) => void;
   onFeedSnack: () => void;
   onTogglePause: () => void;
   onToggleMute: () => void;
@@ -59,9 +99,13 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
   lang,
   prefs,
   deliveredCount,
+  enabledTabs = [],
+  unreadNotifCount = 0,
   onClose,
   onTestHaul,
-  onTestNotice,
+  onPlayStunt,
+  onOpenNotifications,
+  onChannelAction,
   onFeedSnack,
   onTogglePause,
   onToggleMute,
@@ -103,6 +147,20 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
   const btnClass =
     'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] font-medium cursor-pointer transition-colors hover:opacity-85';
 
+  const { actions: visibleChannelActions, firstGameTab } = getVisiblePetChannelActions(enabledTabs);
+  const channelActionMeta: Record<
+    PetChannelActionId,
+    { labelZh: string; labelEn: string; Icon: React.ComponentType<{ className?: string }> }
+  > = {
+    'deals-must-grab': { labelZh: '查今日必抢', labelEn: "Today's Must-Grab", Icon: Flame },
+    'tab-stash': { labelZh: '收纳当前标签页', labelEn: 'Stash Open Tabs', Icon: Layers },
+    'tab-freezer': { labelZh: '冻结闲置标签', labelEn: 'Freeze Idle Tabs', Icon: Snowflake },
+    notes: { labelZh: '速记一条便签', labelEn: 'Quick Note', Icon: StickyNote },
+    bookmarks: { labelZh: '管理浏览器书签', labelEn: 'Bookmarks Manager', Icon: Bookmark },
+    subscriptions: { labelZh: '查看近期账单', labelEn: 'Subscriptions & Bills', Icon: CreditCard },
+    'mini-game': { labelZh: '摸鱼玩一局', labelEn: 'Play Mini-Game', Icon: Gamepad2 },
+  };
+
   return (
     <div
       ref={refs.setFloating}
@@ -117,7 +175,7 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
         initial={{ opacity: 0, scale: 0.9, y: 6 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ type: 'spring', stiffness: 460, damping: 28 }}
-        className="w-52 rounded-xl border p-1.5 shadow-lg"
+        className="w-56 max-h-[76vh] overflow-y-auto radar-scroll rounded-xl border p-1.5 shadow-lg"
         style={{
           background: 'var(--paper)',
           borderColor: 'var(--line)',
@@ -129,10 +187,10 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
           style={{ borderColor: 'var(--line)', color: 'var(--muted)' }}
         >
           <span className="font-semibold" style={{ color: 'var(--ink)' }}>
-            {lang === 'zh' ? '史莱姆搬运工' : 'Slime Mover'}
+            {lang === 'zh' ? '史莱姆助手' : 'Slime Assistant'}
           </span>
           <span className="tabular-nums">
-            {lang === 'zh' ? `已送 ${deliveredCount}` : `Done ${deliveredCount}`}
+            {lang === 'zh' ? `已搬 ${deliveredCount}` : `Done ${deliveredCount}`}
           </span>
         </div>
 
@@ -146,22 +204,76 @@ export const PetContextMenu: React.FC<PetContextMenuProps> = ({
           className={btnClass}
           style={{ background: 'var(--soft)', color: 'var(--accent)' }}
         >
-          <Truck className="h-3.5 w-3.5 shrink-0" />
-          <span>{lang === 'zh' ? '立即搬一趟测试' : 'Run Test Haul'}</span>
+          <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+          <span>{lang === 'zh' ? '巡检并刷新当前频道' : 'Scan & Refresh Feed'}</span>
         </button>
 
         <button
           type="button"
           data-testid="pet-menu-test-notice"
+          data-stunt-trigger="true"
           onClick={() => {
-            onTestNotice();
+            onPlayStunt();
             onClose();
           }}
           className={btnClass}
         >
-          <Bell className="h-3.5 w-3.5 shrink-0" />
-          <span>{lang === 'zh' ? '模拟消息气泡' : 'Test Notice Bubble'}</span>
+          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+          <span>{lang === 'zh' ? '表演特技动画' : 'Play Stunt Animation'}</span>
         </button>
+
+        {onOpenNotifications && (
+          <button
+            type="button"
+            data-testid="pet-menu-notifications"
+            onClick={() => {
+              onOpenNotifications();
+              onClose();
+            }}
+            className={btnClass}
+          >
+            <Bell className="h-3.5 w-3.5 shrink-0" />
+            <span className="flex-1">{lang === 'zh' ? '通知中心' : 'Notifications'}</span>
+            {unreadNotifCount > 0 && (
+              <span
+                className="rounded-full px-1.5 py-0.5 text-[9.5px] font-bold tabular-nums"
+                style={{ background: 'var(--accent)', color: '#fff' }}
+              >
+                {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
+              </span>
+            )}
+          </button>
+        )}
+
+        {onChannelAction && visibleChannelActions.length > 0 && (
+          <div
+            data-testid="pet-menu-channel-actions"
+            className="my-1 border-y py-1"
+            style={{ borderColor: 'var(--line)' }}
+          >
+            <div className="px-2 pb-0.5 text-[10px] font-semibold" style={{ color: 'var(--muted)' }}>
+              {lang === 'zh' ? '频道快捷动作' : 'Channel Shortcuts'}
+            </div>
+            {visibleChannelActions.map((actionId) => {
+              const { labelZh, labelEn, Icon } = channelActionMeta[actionId];
+              return (
+                <button
+                  key={actionId}
+                  type="button"
+                  data-testid={`pet-menu-action-${actionId}`}
+                  onClick={() => {
+                    onChannelAction(actionId, actionId === 'mini-game' ? firstGameTab : undefined);
+                    onClose();
+                  }}
+                  className={btnClass}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{lang === 'zh' ? labelZh : labelEn}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <button
           type="button"

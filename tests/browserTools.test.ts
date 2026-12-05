@@ -1,10 +1,10 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { BrowserToolsPermissionCard } from '../src/features/browser-tools/BrowserToolsPermissionCard';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AUTO_FREEZE_MINUTES_OPTIONS,
   BROWSER_TOOLS_OPTIONAL_PERMISSIONS,
-  BrowserToolsPermissionCard,
   DEFAULT_TAB_FREEZER_PREFS,
   TAB_ACTIVITY_STORAGE_KEY,
   TAB_FREEZER_PREFS_STORAGE_KEY,

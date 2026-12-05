@@ -40,6 +40,18 @@ export const TAB_REGISTRY: readonly TabRegistryEntry[] = [
     isLocalWorkspace: false,
   },
   {
+    id: 'ai-news',
+    group: 'radar',
+    labels: { zh: 'AI热点', en: 'AI News' },
+    descriptions: {
+      zh: 'AI 行业热点事件聚合、高价值信号流与事件追更',
+      en: 'Live AI industry event clusters, high-signal feed & event follows',
+    },
+    defaultEnabled: false,
+    defaultSubTab: 'events',
+    isLocalWorkspace: false,
+  },
+  {
     id: 'reset',
     group: 'radar',
     labels: { zh: '重置雷达', en: 'Resets' },
@@ -124,6 +136,18 @@ export const TAB_REGISTRY: readonly TabRegistryEntry[] = [
     isLocalWorkspace: false,
   },
   {
+    id: 'relays',
+    group: 'guides',
+    labels: { zh: '中转站', en: 'Relays' },
+    descriptions: {
+      zh: 'API 中转站归档名录、框架探测、延迟测速与全库域名检索',
+      en: 'API relay directory, framework probes, HTTP latency & domain lookup',
+    },
+    defaultEnabled: false,
+    defaultSubTab: 'all',
+    isLocalWorkspace: false,
+  },
+  {
     id: 'nav',
     group: 'resources',
     labels: { zh: '导航', en: 'Nav' },
@@ -184,6 +208,28 @@ export const TAB_REGISTRY: readonly TabRegistryEntry[] = [
     isLocalWorkspace: true,
   },
   {
+    id: 'ip-check',
+    group: 'browser',
+    labels: { zh: 'IP 检测', en: 'IP Check' },
+    descriptions: {
+      zh: '按需检测出口 IP 纯净度、多路分流、WebRTC 泄露与 AI 防风控环境',
+      en: 'On-demand exit IP purity, split-routing, WebRTC leak & AI anti-risk audit',
+    },
+    defaultEnabled: false,
+    defaultSubTab: 'all',
+    isLocalWorkspace: true,
+  },
+  {
+    id: 'qr-shortlink', group: 'browser', defaultEnabled: false, defaultSubTab: 'all', isLocalWorkspace: true,
+    labels: { zh: '二维码 & 短链', en: 'QR & Shortlink' },
+    descriptions: { zh: '离线二维码生成与识图解码 + 阅后即焚 / 定时失效短链', en: 'Offline QR studio & ephemeral expiring shortlinks' },
+  },
+  {
+    id: 'totp-calc', group: 'browser', defaultEnabled: false, defaultSubTab: 'all', isLocalWorkspace: true,
+    labels: { zh: '2FA 换算', en: '2FA Calc' },
+    descriptions: { zh: '纯内存离线 TOTP 验证码实时换算，支持密钥、otpauth 与截图识码', en: 'Zero-storage offline TOTP calculator for secrets, otpauth & QR images' },
+  },
+  {
     id: 'notes',
     group: 'workspace',
     labels: { zh: '便签', en: 'Notes' },
@@ -206,6 +252,18 @@ export const TAB_REGISTRY: readonly TabRegistryEntry[] = [
     defaultEnabled: true,
     defaultSubTab: 'all',
     isLocalWorkspace: true,
+  },
+  {
+    id: 'subscriptions',
+    group: 'workspace',
+    labels: { zh: '订阅账单', en: 'Subscriptions' },
+    descriptions: {
+      zh: 'AI/云服务订阅管家：多币种月度折算、扣款倒计时、续费推进与日历导入导出',
+      en: 'Multi-currency subscription ledger, renewal alerts, cycle roll & Wallos import',
+    },
+    defaultEnabled: false,
+    defaultSubTab: 'all',
+    isLocalWorkspace: false,
   },
   {
     id: 'wooden-fish',
@@ -243,6 +301,18 @@ export const TAB_REGISTRY: readonly TabRegistryEntry[] = [
     defaultSubTab: 'default',
     isLocalWorkspace: true,
   },
+  {
+    id: 'game-mall',
+    group: 'games',
+    labels: { zh: '游戏商城', en: 'Game Mall' },
+    descriptions: {
+      zh: '统一积分与筹码兑换、木鱼/木槌升级、武器胚子与保护券交易中枢',
+      en: 'Unified points & chips desk, woodfish/mallet upgrades, weapon blanks & tickets shop',
+    },
+    defaultEnabled: false,
+    defaultSubTab: 'exchange',
+    isLocalWorkspace: true,
+  },
 ];
 
 export const ALL_MAIN_TAB_IDS: readonly MainTabId[] = TAB_REGISTRY.map((entry) => entry.id);
@@ -272,6 +342,47 @@ export function isValidMainTabId(value: unknown): value is MainTabId {
 
 export function isLocalWorkspaceTab(tab: MainTabId): boolean {
   return TAB_REGISTRY_MAP[tab].isLocalWorkspace;
+}
+
+export function isGameTab(tab: MainTabId): boolean {
+  return TAB_REGISTRY_MAP[tab]?.group === 'games';
+}
+
+export function isPlayableGameTab(tab: MainTabId): boolean {
+  return isGameTab(tab) && tab !== 'game-mall';
+}
+
+function enforceGameMallInvariant(list: MainTabId[]): MainTabId[] {
+  const withoutMall = list.filter((id) => id !== 'game-mall');
+  const firstGameIdx = withoutMall.findIndex(isPlayableGameTab);
+  if (firstGameIdx === -1) {
+    return withoutMall;
+  }
+  return [
+    ...withoutMall.slice(0, firstGameIdx),
+    'game-mall',
+    ...withoutMall.slice(firstGameIdx),
+  ];
+}
+
+/** Partition enabled tabs into non-game menu tabs and game-area tabs; forces game-mall #1 whenever any game is active. */
+export function splitMenuAndGameTabs(enabledTabs: readonly MainTabId[]): {
+  menuTabs: MainTabId[];
+  gameTabs: MainTabId[];
+} {
+  const menuTabs: MainTabId[] = [];
+  const playableGames: MainTabId[] = [];
+  for (const id of enabledTabs) {
+    if (isPlayableGameTab(id)) {
+      playableGames.push(id);
+    } else if (!isGameTab(id)) {
+      menuTabs.push(id);
+    }
+  }
+  return {
+    menuTabs,
+    gameTabs: playableGames.length > 0 ? ['game-mall', ...playableGames] : [],
+  };
 }
 
 export function getTabDefaultSubTabs(): Record<MainTabId, string> {
@@ -306,17 +417,21 @@ export function normalizeEnabledTabs(
       out.push(item);
     }
   }
-  if (out.length === 0) {
+  const normalized = enforceGameMallInvariant(out);
+  if (normalized.length === 0) {
     return [...fallback];
   }
-  return out;
+  return normalized;
 }
 
 export function resolveActiveTab(
   candidate: unknown,
   enabledTabs: readonly MainTabId[]
 ): MainTabId {
-  const safe = enabledTabs.length > 0 ? enabledTabs : DEFAULT_ENABLED_TABS;
+  const normalized = enforceGameMallInvariant(
+    enabledTabs.length > 0 ? [...enabledTabs] : [...DEFAULT_ENABLED_TABS]
+  );
+  const safe = normalized.length > 0 ? normalized : DEFAULT_ENABLED_TABS;
   if (candidate === 'mini-games') {
     if (safe.includes('wooden-fish')) return 'wooden-fish';
     if (safe.includes('weapon-forge')) return 'weapon-forge';
@@ -334,23 +449,33 @@ export function toggleTabEnabled(
   activeTab: MainTabId
 ): { enabledTabs: MainTabId[]; activeTab: MainTabId; changed: boolean } {
   const current = normalizeEnabledTabs(enabledTabs, DEFAULT_ENABLED_TABS);
+  if (tabId === 'game-mall') {
+    return {
+      enabledTabs: current,
+      activeTab: resolveActiveTab(activeTab, current),
+      changed: false,
+    };
+  }
   if (current.includes(tabId)) {
-    if (current.length <= 1) {
+    const remainingWithoutMall = current.filter((id) => id !== 'game-mall');
+    if (remainingWithoutMall.length <= 1) {
       return {
         enabledTabs: current,
         activeTab: resolveActiveTab(activeTab, current),
         changed: false,
       };
     }
-    const nextEnabled = current.filter((id) => id !== tabId);
-    const nextActive = activeTab === tabId ? nextEnabled[0] : resolveActiveTab(activeTab, nextEnabled);
+    const nextEnabled = enforceGameMallInvariant(current.filter((id) => id !== tabId));
+    const nextActive = nextEnabled.includes(activeTab)
+      ? activeTab
+      : nextEnabled[0];
     return {
       enabledTabs: nextEnabled,
       activeTab: nextActive,
       changed: true,
     };
   }
-  const nextEnabled = [...current, tabId];
+  const nextEnabled = enforceGameMallInvariant([...current, tabId]);
   return {
     enabledTabs: nextEnabled,
     activeTab: resolveActiveTab(activeTab, nextEnabled),
@@ -373,6 +498,35 @@ export function moveTabOrder(
   next[idx] = next[swapIdx];
   next[swapIdx] = tmp;
   return next;
+}
+
+/** Moves fromTabId to the slot occupied by toTabId, shifting intervening tabs smoothly. */
+export function reorderTabOrder(
+  enabledTabs: readonly MainTabId[],
+  fromTabId: MainTabId,
+  toTabId: MainTabId
+): MainTabId[] {
+  const list = normalizeEnabledTabs(enabledTabs, DEFAULT_ENABLED_TABS);
+  const fromIdx = list.indexOf(fromTabId);
+  const toIdx = list.indexOf(toTabId);
+  if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) {
+    return list;
+  }
+  const next = [...list];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
+}
+
+/** Pins an enabled tab to position #1 if present and not already first. */
+export function moveTabToFirst(
+  enabledTabs: readonly MainTabId[],
+  tabId: MainTabId
+): MainTabId[] {
+  const list = normalizeEnabledTabs(enabledTabs, DEFAULT_ENABLED_TABS);
+  const idx = list.indexOf(tabId);
+  if (idx <= 0) return list;
+  return [list[idx], ...list.slice(0, idx), ...list.slice(idx + 1)];
 }
 
 export function selectAllTabs(): MainTabId[] {
@@ -412,6 +566,13 @@ export function hasGridBottomBorder(idx: number, totalCount: number): boolean {
   const totalRows = Math.ceil(totalCount / cols);
   const rowIdx = Math.floor(idx / cols);
   return rowIdx < totalRows - 1;
+}
+
+/** Computes how many tabs stay pinned on the single-row MainTabBar before overflowing to the dropdown. */
+export function computePinnedTabCount(containerWidthPx: number, totalTabs: number): number {
+  if (totalTabs <= 0) return 1;
+  if (totalTabs <= 4) return totalTabs;
+  return containerWidthPx > 0 && containerWidthPx < 340 ? 3 : 4;
 }
 
 export function shouldPollDeals(prefs: unknown): boolean {

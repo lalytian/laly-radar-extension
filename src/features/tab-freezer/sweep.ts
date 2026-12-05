@@ -5,11 +5,22 @@ import type { TabFreezerSweepResult } from './types';
 
 export const TAB_FREEZER_ALARM_NAME = 'laly-tab-freezer-sweep';
 export const TAB_FREEZER_SWEEP_PERIOD_MINUTES = 1;
+export const TAB_ACTIVITY_FLUSH_DEBOUNCE_MS = 6000;
+export const TAB_ACTIVITY_FLUSH_MAX_WAIT_MS = 10000;
 
 let activityQueue: Promise<unknown> = Promise.resolve();
 let inFlightSweep: Promise<TabFreezerSweepResult> | null = null;
 let syncChain: Promise<unknown> = Promise.resolve();
 let tabListenersAttached = false;
+
+const pendingActivityUpdates = new Map<string, number>();
+const pendingActivityRemovals = new Set<string>();
+const lastRemovedSeqByTab = new Map<string, number>();
+const lastActivatedByTab = new Map<string, { seq: number; ts: number }>();
+const lastScheduledSeqByTab = new Map<string, number>();
+let tabActivityMutationSeq = 0;
+let activityFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let activityFirstPendingAt: number | null = null;
 
 function enqueueSyncTask<T>(task: () => Promise<T>): Promise<T> {
   const run = syncChain.then(task, task);
@@ -31,6 +42,121 @@ function enqueueActivityTask<T>(task: () => Promise<T>): Promise<T> {
   return run;
 }
 
+function clearActivityFlushTimer(): void {
+  if (activityFlushTimer !== null) {
+    clearTimeout(activityFlushTimer);
+    activityFlushTimer = null;
+  }
+}
+
+function clearPendingActivityState(): void {
+  clearActivityFlushTimer();
+  activityFirstPendingAt = null;
+  pendingActivityUpdates.clear();
+  pendingActivityRemovals.clear();
+  lastRemovedSeqByTab.clear();
+  lastActivatedByTab.clear();
+  lastScheduledSeqByTab.clear();
+  tabActivityMutationSeq = 0;
+}
+
+function drainPendingActivityIntoMap(map: Record<string, number>): boolean {
+  clearActivityFlushTimer();
+  activityFirstPendingAt = null;
+  if (pendingActivityUpdates.size === 0 && pendingActivityRemovals.size === 0) {
+    return false;
+  }
+  let changed = false;
+  for (const key of pendingActivityRemovals) {
+    if (Object.prototype.hasOwnProperty.call(map, key)) {
+      delete map[key];
+      changed = true;
+    }
+  }
+  for (const [key, ts] of pendingActivityUpdates.entries()) {
+    const nextTs = Math.max(map[key] ?? 0, ts);
+    if (map[key] !== nextTs) {
+      map[key] = nextTs;
+      changed = true;
+    }
+  }
+  pendingActivityUpdates.clear();
+  pendingActivityRemovals.clear();
+  return changed;
+}
+
+function isMeaningfulTabUpdateSignal(
+  changeInfo: chrome.tabs.TabChangeInfo,
+  tab?: chrome.tabs.Tab
+): boolean {
+  if (changeInfo.discarded === true) return false;
+  return (
+    tab?.active === true ||
+    changeInfo.discarded === false ||
+    typeof changeInfo.url === 'string' ||
+    changeInfo.status === 'loading' ||
+    changeInfo.status === 'complete' ||
+    changeInfo.audible === true
+  );
+}
+
+function scheduleActivityFlushTimer(): void {
+  const wallNow = Date.now();
+  if (activityFirstPendingAt === null) {
+    activityFirstPendingAt = wallNow;
+  }
+  const elapsed = Math.max(0, wallNow - activityFirstPendingAt);
+  const remainingMaxWait = TAB_ACTIVITY_FLUSH_MAX_WAIT_MS - elapsed;
+  if (remainingMaxWait <= 0) {
+    clearActivityFlushTimer();
+    void flushTabActivityUpdates();
+    return;
+  }
+  const delayMs = Math.min(TAB_ACTIVITY_FLUSH_DEBOUNCE_MS, remainingMaxWait);
+  clearActivityFlushTimer();
+  activityFlushTimer = setTimeout(() => {
+    activityFlushTimer = null;
+    void flushTabActivityUpdates();
+  }, delayMs);
+}
+
+export async function flushTabActivityUpdates(): Promise<void> {
+  clearActivityFlushTimer();
+  activityFirstPendingAt = null;
+  if (pendingActivityUpdates.size === 0 && pendingActivityRemovals.size === 0) {
+    return;
+  }
+  const updates = new Map(pendingActivityUpdates);
+  const removals = new Set(pendingActivityRemovals);
+  pendingActivityUpdates.clear();
+  pendingActivityRemovals.clear();
+
+  await enqueueActivityTask(async () => {
+    try {
+      const map = await loadTabActivityMap();
+      let changed = false;
+      for (const key of removals) {
+        if (Object.prototype.hasOwnProperty.call(map, key)) {
+          delete map[key];
+          changed = true;
+        }
+      }
+      for (const [key, ts] of updates.entries()) {
+        const nextTs = Math.max(map[key] ?? 0, ts);
+        if (map[key] !== nextTs) {
+          map[key] = nextTs;
+          changed = true;
+        }
+      }
+      if (changed) {
+        await saveTabActivityMap(map);
+      }
+    } catch {
+      // Ignore storage failures in background activity tracking
+    }
+  });
+}
+
 export function isTabsPermissionChangeEvent(perms?: chrome.permissions.Permissions): boolean {
   const list = perms?.permissions;
   if (!Array.isArray(list) || list.length === 0) return true;
@@ -39,12 +165,19 @@ export function isTabsPermissionChangeEvent(perms?: chrome.permissions.Permissio
 
 export async function recordTabActivated(tabId: number, now: number = Date.now()): Promise<void> {
   if (!isValidTabId(tabId)) return;
-  if (!(await hasTabsPermission())) return;
   const ts = normalizeTimestamp(now);
+  const key = String(tabId);
+  const seq = ++tabActivityMutationSeq;
+  const prevAct = lastActivatedByTab.get(key);
+  lastActivatedByTab.set(key, { seq, ts: Math.max(prevAct?.ts ?? 0, ts) });
+  pendingActivityRemovals.delete(key);
+  if (!(await hasTabsPermission())) return;
   await enqueueActivityTask(async () => {
     try {
+      if ((lastRemovedSeqByTab.get(key) ?? 0) > seq) return;
       const map = await loadTabActivityMap();
-      map[String(tabId)] = ts;
+      drainPendingActivityIntoMap(map);
+      map[key] = Math.max(map[key] ?? 0, ts);
       await saveTabActivityMap(map);
     } catch {
       // Ignore storage failures in background activity tracking
@@ -61,24 +194,21 @@ export async function recordTabUpdated(
   if (!isValidTabId(tabId)) return;
   // Chrome fires tabs.onUpdated({ discarded: true }) when chrome.tabs.discard() runs;
   // never treat a discard transition as fresh user activity.
-  if (changeInfo.discarded === true) return;
-
-  const isMeaningfulSignal =
-    tab?.active === true ||
-    changeInfo.discarded === false ||
-    typeof changeInfo.url === 'string' ||
-    changeInfo.status === 'loading' ||
-    changeInfo.status === 'complete' ||
-    changeInfo.audible === true;
-
-  if (!isMeaningfulSignal) return;
+  if (!isMeaningfulTabUpdateSignal(changeInfo, tab)) return;
+  const ts = normalizeTimestamp(now);
+  const key = String(tabId);
+  const seq = ++tabActivityMutationSeq;
   if (!(await hasTabsPermission())) return;
 
-  const ts = normalizeTimestamp(now);
   await enqueueActivityTask(async () => {
     try {
+      if ((lastRemovedSeqByTab.get(key) ?? 0) > seq) return;
+      const act = lastActivatedByTab.get(key);
+      if (act && act.seq > seq) return;
+      lastScheduledSeqByTab.set(key, Math.max(lastScheduledSeqByTab.get(key) ?? 0, seq));
       const map = await loadTabActivityMap();
-      map[String(tabId)] = ts;
+      drainPendingActivityIntoMap(map);
+      map[key] = Math.max(map[key] ?? 0, ts);
       await saveTabActivityMap(map);
     } catch {
       // Ignore storage failures in background activity tracking
@@ -86,15 +216,56 @@ export async function recordTabUpdated(
   });
 }
 
+export async function scheduleTabUpdatedActivity(
+  tabId: number,
+  changeInfo: chrome.tabs.TabChangeInfo,
+  tab?: chrome.tabs.Tab,
+  now: number = Date.now()
+): Promise<void> {
+  if (!isValidTabId(tabId)) return;
+  if (!isMeaningfulTabUpdateSignal(changeInfo, tab)) return;
+  const ts = normalizeTimestamp(now);
+  const key = String(tabId);
+  const seq = ++tabActivityMutationSeq;
+  if (!(await hasTabsPermission())) return;
+
+  if ((lastRemovedSeqByTab.get(key) ?? 0) > seq) return;
+  const act = lastActivatedByTab.get(key);
+  if (act && (act.seq > seq || act.ts > ts)) return;
+  const prevPending = pendingActivityUpdates.get(key);
+  if (prevPending !== undefined && prevPending > ts) return;
+
+  lastScheduledSeqByTab.set(key, Math.max(lastScheduledSeqByTab.get(key) ?? 0, seq));
+  pendingActivityRemovals.delete(key);
+  pendingActivityUpdates.set(key, Math.max(prevPending ?? 0, ts));
+  scheduleActivityFlushTimer();
+}
+
 export async function removeTabActivity(tabId: number): Promise<void> {
   if (!isValidTabId(tabId)) return;
-  if (!(await hasTabsPermission())) return;
   const key = String(tabId);
+  const seq = ++tabActivityMutationSeq;
+  lastRemovedSeqByTab.set(key, seq);
+  lastActivatedByTab.delete(key);
+  lastScheduledSeqByTab.delete(key);
+  pendingActivityUpdates.delete(key);
+  pendingActivityRemovals.add(key);
+  if (!(await hasTabsPermission())) {
+    pendingActivityRemovals.delete(key);
+    return;
+  }
   await enqueueActivityTask(async () => {
     try {
       const map = await loadTabActivityMap();
-      if (!Object.prototype.hasOwnProperty.call(map, key)) return;
-      delete map[key];
+      const pendingChanged = drainPendingActivityIntoMap(map);
+      const superseded =
+        (lastScheduledSeqByTab.get(key) ?? 0) > seq ||
+        (lastActivatedByTab.get(key)?.seq ?? 0) > seq;
+      const existed = !superseded && Object.prototype.hasOwnProperty.call(map, key);
+      if (!existed && !pendingChanged) return;
+      if (existed) {
+        delete map[key];
+      }
       await saveTabActivityMap(map);
     } catch {
       // Ignore storage failures in background activity cleanup
@@ -111,7 +282,7 @@ const handleTabUpdated = (
   changeInfo: chrome.tabs.TabChangeInfo,
   tab: chrome.tabs.Tab
 ): void => {
-  void recordTabUpdated(tabId, changeInfo, tab);
+  void scheduleTabUpdatedActivity(tabId, changeInfo, tab);
 };
 
 const handleTabRemoved = (tabId: number): void => {
@@ -133,6 +304,7 @@ export function detachTabActivityListeners(): void {
     chrome.tabs.onUpdated?.removeListener?.(handleTabUpdated);
     chrome.tabs.onRemoved?.removeListener?.(handleTabRemoved);
   }
+  clearPendingActivityState();
   tabListenersAttached = false;
 }
 
@@ -164,6 +336,7 @@ async function syncTabFreezerAlarmInternal(): Promise<boolean> {
   try {
     prefs = await loadTabFreezerPrefs();
   } catch {
+    await clearSweepAlarmIfExists();
     return false;
   }
   if (prefs.autoFreezeMinutes <= 0) {
@@ -256,6 +429,7 @@ async function runTabFreezerSweepInternal(now: number): Promise<TabFreezerSweepR
   }
 
   const ts = normalizeTimestamp(now);
+  await flushTabActivityUpdates();
 
   const prep = await enqueueActivityTask(async () => {
     let tabs: chrome.tabs.Tab[];
@@ -266,6 +440,7 @@ async function runTabFreezerSweepInternal(now: number): Promise<TabFreezerSweepR
     }
 
     const currentMap = await loadTabActivityMap();
+    const pendingFlushed = drainPendingActivityIntoMap(currentMap);
     const openIds = new Set<number>();
     for (const tab of tabs) {
       if (isValidTabId(tab.id)) {
@@ -276,7 +451,7 @@ async function runTabFreezerSweepInternal(now: number): Promise<TabFreezerSweepR
     const nextMap: Record<string, number> = {};
     let prunedCount = 0;
     let seededCount = 0;
-    let changed = false;
+    let changed = pendingFlushed;
 
     for (const [key, value] of Object.entries(currentMap)) {
       const id = Number(key);
@@ -375,6 +550,7 @@ export function runTabFreezerSweep(now: number = Date.now()): Promise<TabFreezer
 
 export function resetTabFreezerBackgroundForTest(): void {
   detachTabActivityListeners();
+  clearPendingActivityState();
   activityQueue = Promise.resolve();
   inFlightSweep = null;
   syncChain = Promise.resolve();

@@ -15,6 +15,14 @@ export interface SortOption {
   label: string;
 }
 
+export interface FilterTogglePill {
+  key: string;
+  label: string;
+  active: boolean;
+  testId?: string;
+  onToggle: () => void;
+}
+
 interface FilterControlsProps {
   lang: Lang;
   subTabs?: SubTabOption[];
@@ -33,12 +41,14 @@ interface FilterControlsProps {
   activeSecondary?: string;
   onSelectSecondary?: (key: string) => void;
   secondaryLabel?: string;
+  togglePills?: FilterTogglePill[];
   quickFilter: string;
   onQuickFilterChange: (val: string) => void;
   quickPlaceholder?: string;
   visibleCount: number;
   totalCount: number;
   collapsed: boolean;
+  autoCollapsedByScroll?: boolean;
   onToggleCollapsed: () => void;
 }
 
@@ -70,40 +80,49 @@ const ScrollableChipRow: React.FC<ScrollableChipRowProps> = ({
 
   return (
     <div className="flex items-start gap-1.5">
-      <div
-        ref={stripRef}
-        className={`flex flex-1 min-w-0 items-center gap-1 ${
-          wrapped ? 'flex-wrap pb-0.5' : 'overflow-x-auto radar-scroll-x pb-1'
-        }`}
-      >
-        {prefixLabel && (
-          <span className="shrink-0 text-[10.5px] mr-0.5" style={{ color: 'var(--muted)' }}>
-            {prefixLabel}:
-          </span>
+      <div className="relative flex-1 min-w-0">
+        <div
+          ref={stripRef}
+          className={`flex items-center gap-1 ${
+            wrapped ? 'flex-wrap py-0.5' : 'overflow-x-auto no-scrollbar py-0.5 pr-3'
+          }`}
+        >
+          {prefixLabel && (
+            <span className="shrink-0 text-[10.5px] mr-0.5" style={{ color: 'var(--muted)' }}>
+              {prefixLabel}:
+            </span>
+          )}
+          {!hideAll && (
+            <button
+              type="button"
+              onClick={() => onSelect('all')}
+              className={`laly-chip ${activeKey === 'all' ? 'active' : ''}`}
+            >
+              <span>{allLabel}</span>
+              {typeof allCount === 'number' && (
+                <span className="tabular-nums opacity-75">{allCount}</span>
+              )}
+            </button>
+          )}
+          {chips.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              onClick={() => onSelect(hideAll ? chip.key : chip.key === activeKey ? 'all' : chip.key)}
+              className={`laly-chip ${activeKey === chip.key ? 'active' : ''}`}
+            >
+              <span>{chip.label}</span>
+              <span className="tabular-nums opacity-75">{chip.count}</span>
+            </button>
+          ))}
+        </div>
+        {!wrapped && chips.length >= 3 && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 right-0 w-4"
+            style={{ background: 'linear-gradient(to right, transparent, var(--bg))' }}
+          />
         )}
-        {!hideAll && (
-          <button
-            type="button"
-            onClick={() => onSelect('all')}
-            className={`laly-chip ${activeKey === 'all' ? 'active' : ''}`}
-          >
-            <span>{allLabel}</span>
-            {typeof allCount === 'number' && (
-              <span className="tabular-nums opacity-75">{allCount}</span>
-            )}
-          </button>
-        )}
-        {chips.map((chip) => (
-          <button
-            key={chip.key}
-            type="button"
-            onClick={() => onSelect(hideAll ? chip.key : chip.key === activeKey ? 'all' : chip.key)}
-            className={`laly-chip ${activeKey === chip.key ? 'active' : ''}`}
-          >
-            <span>{chip.label}</span>
-            <span className="tabular-nums opacity-75">{chip.count}</span>
-          </button>
-        ))}
       </div>
 
       {chips.length >= 3 && (
@@ -145,12 +164,14 @@ export const FilterControls: React.FC<FilterControlsProps> = ({
   activeSecondary = 'all',
   onSelectSecondary,
   secondaryLabel,
+  togglePills,
   quickFilter,
   onQuickFilterChange,
   quickPlaceholder,
   visibleCount,
   totalCount,
   collapsed,
+  autoCollapsedByScroll = false,
   onToggleCollapsed,
 }) => {
   const subTabsRef = useRef<HTMLDivElement | null>(null);
@@ -159,14 +180,20 @@ export const FilterControls: React.FC<FilterControlsProps> = ({
   const hasActiveFilter =
     activePrimary !== 'all' ||
     activeSecondary !== 'all' ||
+    Boolean(togglePills?.some((p) => p.active)) ||
     Boolean(quickFilter.trim());
 
   const activeSubTabLabel =
     subTabs?.find((s) => s.key === activeSubTab)?.label ?? '';
 
+  const visibleSecondaryChips = secondaryChips
+    ? secondaryChips.filter((c) => c.count > 0 || c.key === activeSecondary)
+    : [];
+
   if (collapsed) {
     return (
       <div
+        data-testid="filter-controls-collapsed"
         className="shrink-0 flex items-center justify-between border-b px-3 py-1"
         style={{ background: 'var(--bg)', borderColor: 'var(--line)' }}
       >
@@ -179,7 +206,11 @@ export const FilterControls: React.FC<FilterControlsProps> = ({
               {activeSubTabLabel}
             </span>
           )}
-          <span className="text-[10.5px] tabular-nums" style={{ color: 'var(--muted)' }}>
+          <span
+            data-testid="filter-result-count"
+            className="text-[10.5px] tabular-nums"
+            style={{ color: 'var(--muted)' }}
+          >
             {visibleCount}/{totalCount}
           </span>
           {hasActiveFilter && (
@@ -192,8 +223,13 @@ export const FilterControls: React.FC<FilterControlsProps> = ({
         </div>
         <button
           type="button"
+          data-testid="filter-collapse-toggle"
           onClick={onToggleCollapsed}
-          title={t(lang, 'expandFiltersTitle')}
+          title={
+            autoCollapsedByScroll
+              ? `${t(lang, 'expandFiltersTitle')} (${t(lang, 'scrollCollapsedHint')})`
+              : t(lang, 'expandFiltersTitle')
+          }
           aria-label={t(lang, 'expandFiltersTitle')}
           aria-expanded={false}
           className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer hover:border-[var(--accent)]"
@@ -213,45 +249,43 @@ export const FilterControls: React.FC<FilterControlsProps> = ({
 
   return (
     <div
+      data-testid="filter-controls-expanded"
       className="shrink-0 border-b"
       style={{ background: 'var(--bg)', borderColor: 'var(--line)' }}
     >
-      <div className="px-3 py-2 space-y-1.5">
-        {/* 子 Tab + 结果计数 */}
-        <div className="flex items-center justify-between gap-2">
+      <div className="px-3 py-1.5 space-y-1">
+        {/* 子 Tab（全宽无右侧计数挤压） */}
+        {subTabs && subTabs.length > 0 && (
           <div
             ref={subTabsRef}
-            className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar"
+            data-testid="filter-subtabs-row"
+            className="flex min-w-0 items-center gap-1 overflow-x-auto no-scrollbar"
           >
-            {subTabs &&
-              subTabs.map((st) => {
-                const active = st.key === activeSubTab;
-                return (
-                  <button
-                    key={st.key}
-                    type="button"
-                    onClick={() => onSelectSubTab?.(st.key)}
-                    className="shrink-0 rounded-md px-2.5 py-1 text-[11.5px] transition-colors cursor-pointer"
-                    style={{
-                      background: active ? '#285a40' : 'var(--paper)',
-                      color: active ? '#fffefa' : 'var(--muted)',
-                      border: active ? '1px solid #285a40' : '1px solid var(--line)',
-                      fontWeight: active ? 650 : 500,
-                    }}
-                  >
-                    {st.label}
-                    {typeof st.count === 'number' && (
-                      <span className="ml-1 opacity-80 tabular-nums">{st.count}</span>
-                    )}
-                  </button>
-                );
-              })}
+            {subTabs.map((st) => {
+              const active = st.key === activeSubTab;
+              return (
+                <button
+                  key={st.key}
+                  type="button"
+                  data-testid={`subtab-${st.key}`}
+                  onClick={() => onSelectSubTab?.(st.key)}
+                  className="shrink-0 rounded-md px-2.5 py-1 text-[11.5px] transition-colors cursor-pointer"
+                  style={{
+                    background: active ? '#285a40' : 'var(--paper)',
+                    color: active ? '#fffefa' : 'var(--muted)',
+                    border: active ? '1px solid #285a40' : '1px solid var(--line)',
+                    fontWeight: active ? 650 : 500,
+                  }}
+                >
+                  {st.label}
+                  {typeof st.count === 'number' && (
+                    <span className="ml-1 opacity-80 tabular-nums">{st.count}</span>
+                  )}
+                </button>
+              );
+            })}
           </div>
-
-          <span className="shrink-0 text-[10.5px] tabular-nums" style={{ color: 'var(--muted)' }}>
-            {visibleCount}/{totalCount}
-          </span>
-        </div>
+        )}
 
         {/* 主筛选 Chips */}
         {primaryChips && primaryChips.length > 0 && onSelectPrimary && (
@@ -266,11 +300,11 @@ export const FilterControls: React.FC<FilterControlsProps> = ({
           />
         )}
 
-        {/* 次级筛选 Chips（板块 / 云状态 / 标签） */}
-        {secondaryChips && secondaryChips.length > 0 && onSelectSecondary && (
+        {/* 次级筛选 Chips（自动过滤 0 计数噪音） */}
+        {visibleSecondaryChips.length > 0 && onSelectSecondary && (
           <ScrollableChipRow
             lang={lang}
-            chips={secondaryChips}
+            chips={visibleSecondaryChips}
             activeKey={activeSecondary}
             onSelect={onSelectSecondary}
             allLabel={t(lang, 'allLabel')}
@@ -278,7 +312,28 @@ export const FilterControls: React.FC<FilterControlsProps> = ({
           />
         )}
 
-        {/* 快捷关键词过滤 + 排序下拉 */}
+        {/* 快速布尔筛选开关（换行适配窄屏） */}
+        {togglePills && togglePills.length > 0 && (
+          <div
+            data-testid="filter-toggle-pills"
+            className="flex flex-wrap items-center gap-1 py-0.5"
+          >
+            {togglePills.map((pill) => (
+              <button
+                key={pill.key}
+                type="button"
+                data-testid={pill.testId}
+                aria-pressed={pill.active}
+                onClick={pill.onToggle}
+                className={`laly-chip ${pill.active ? 'active' : ''}`}
+              >
+                <span>{pill.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* 快捷关键词过滤 + 结果计数 + 排序下拉 */}
         <div className="flex items-center gap-1.5">
           <div className="relative min-w-0 flex-1">
             <input
@@ -305,6 +360,14 @@ export const FilterControls: React.FC<FilterControlsProps> = ({
               </button>
             )}
           </div>
+
+          <span
+            data-testid="filter-result-count"
+            className="shrink-0 text-[10.5px] tabular-nums"
+            style={{ color: 'var(--muted)' }}
+          >
+            {visibleCount}/{totalCount}
+          </span>
 
           {sortOptions && sortOptions.length > 0 && onSelectSort && (
             <label
@@ -336,6 +399,7 @@ export const FilterControls: React.FC<FilterControlsProps> = ({
 
       <button
         type="button"
+        data-testid="filter-collapse-toggle"
         onClick={onToggleCollapsed}
         title={t(lang, 'collapseFiltersTitle')}
         aria-label={t(lang, 'collapseFiltersTitle')}
