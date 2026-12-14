@@ -31,6 +31,7 @@ export const CLUES_CATEGORY_GROUPS: ReadonlyArray<{
   members: readonly string[];
 }> = [
   { key: 'ai_credit', members: ['ai_credit'] },
+  { key: 'ebook', members: ['ebook'] },
   { key: 'vps_cloud', members: ['vps', 'cloud'] },
   { key: 'domain_net', members: ['domain', 'proxy', 'sms'] },
   { key: 'media_edu', members: ['media', 'edu'] },

@@ -213,6 +213,7 @@ export const TRENDING_SORT_LABELS: Record<Lang, Record<TrendingSortMode, string>
 
 const DEAL_CAT_MAP: Record<string, { zh: string; en: string }> = {
   ai_credit: { zh: 'AI 额度', en: 'AI Credit' },
+  ebook: { zh: '电子图书', en: 'eBooks' },
   vps_cloud: { zh: '云与 VPS', en: 'Cloud & VPS' },
   domain_net: { zh: '域名与网络', en: 'Domain & Net' },
   media_edu: { zh: '影音与学习', en: 'Media & Edu' },
