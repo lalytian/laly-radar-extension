@@ -10,6 +10,23 @@ function trimCacheText(val?: string | null, maxLen = 600): string | undefined {
   return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen)}…` : trimmed;
 }
 
+const V2_FREEBIE_BENEFIT_TYPES = new Set([
+  'free_tier',
+  'free_credit',
+  'free_trial',
+  'limited_free',
+  'reset_quota',
+  'open_source_free',
+]);
+
+function normalizeDealTenScore(d: RawDeal): number | undefined {
+  if (typeof d.score === 'number' && Number.isFinite(d.score)) return d.score;
+  if (typeof d.rank_score === 'number' && Number.isFinite(d.rank_score)) {
+    return Math.round((d.rank_score / 10) * 10) / 10;
+  }
+  return undefined;
+}
+
 export function slimDealsResponse(rawJson: unknown): SlimDealsPayload {
   const top = (rawJson && typeof rawJson === 'object' ? rawJson : {}) as Record<string, unknown>;
   const dataObj =
@@ -20,9 +37,16 @@ export function slimDealsResponse(rawJson: unknown): SlimDealsPayload {
     top.meta && typeof top.meta === 'object' && !Array.isArray(top.meta)
       ? (top.meta as Record<string, unknown>)
       : top;
-  const json = dataObj as Partial<SlimDealsPayload>;
+  const json = dataObj as Partial<SlimDealsPayload> & { items?: RawDeal[] };
   const paginationMeta = (json.pagination ?? metaObj.pagination) as PaginationMeta | undefined;
-  const rawDeals = Array.isArray(json.deals) ? json.deals : [];
+  const rawDeals = Array.isArray(json.items)
+    ? json.items
+    : Array.isArray(json.deals)
+      ? json.deals
+      : [];
+  const topByCat = dataObj.by_category as Record<string, number> | undefined;
+  const topByPool = dataObj.by_pool as Record<string, number> | undefined;
+  const topBySubcat = dataObj.by_subcat as Record<string, number> | undefined;
   return {
     must_grab: Boolean(json.must_grab),
     total:
@@ -73,15 +97,24 @@ export function slimDealsResponse(rawJson: unknown): SlimDealsPayload {
     raw_pool_total: typeof json.raw_pool_total === 'number' ? json.raw_pool_total : undefined,
     totals: {
       all: json.totals?.all,
-      by_category: json.totals?.by_category ?? {},
-      by_pool: json.totals?.by_pool ?? undefined,
-      by_subcat: json.totals?.by_subcat ?? undefined,
+      by_category: topByCat ?? json.totals?.by_category ?? {},
+      by_pool: topByPool ?? json.totals?.by_pool ?? undefined,
+      by_subcat: topBySubcat ?? json.totals?.by_subcat ?? undefined,
     },
     deals: rawDeals.map((d) => {
-      const title = trimCacheText(d.title, 260);
+      const title = trimCacheText(d.display_title ?? d.title, 260);
       const titleZhRaw = trimCacheText(d.title_zh, 260);
-      const summary = trimCacheText(d.summary, 600);
+      const summary = trimCacheText(d.display_summary ?? d.benefit_summary ?? d.summary, 600);
       const summaryZhRaw = trimCacheText(d.summary_zh, 600);
+      const isFreebie =
+        d.freebie !== undefined
+          ? d.freebie
+          : V2_FREEBIE_BENEFIT_TYPES.has(String(d.benefit_type ?? '').trim().toLowerCase());
+      const aiNoteRaw = [d.benefit_quote ?? d.ai_note, d.display_badge]
+        .map((s) => trimCacheText(s, 300))
+        .filter(Boolean)
+        .filter((v, idx, arr) => arr.indexOf(v) === idx)
+        .join(' · ');
       return {
         id: d.id,
         title,
@@ -90,23 +123,26 @@ export function slimDealsResponse(rawJson: unknown): SlimDealsPayload {
         summary,
         summary_zh: summaryZhRaw && summaryZhRaw !== summary ? summaryZhRaw : undefined,
         summary_en: trimCacheText(d.summary_en, 600),
-        vendor: d.vendor,
+        vendor: trimCacheText(d.vendor ?? d.vendor_or_subject, 120) || d.source_name,
         credit: d.credit,
         expires_at: d.expires_at,
-        link: d.link,
-        category: d.category,
+        link:
+          trimCacheText(d.target_url, 500) ??
+          trimCacheText(d.link, 500) ??
+          trimCacheText(d.source_url, 500),
+        category: d.channel_category ?? d.category,
         radar_pool: d.radar_pool,
         radar_subcat: d.radar_subcat,
-        score: d.score,
+        score: normalizeDealTenScore(d),
         risk: d.risk,
         warnings: d.warnings,
-        freebie: d.freebie,
+        freebie: isFreebie,
         status: d.status,
-        created_at: d.created_at,
+        created_at: d.created_at ?? d.updated_at ?? undefined,
         published_at: d.published_at,
-        ai_note: trimCacheText(d.ai_note, 600),
+        ai_note: trimCacheText(aiNoteRaw, 600),
         source_name: d.source_name,
-        platform: d.platform,
+        platform: d.source_platform ?? d.platform,
       };
     }),
   };

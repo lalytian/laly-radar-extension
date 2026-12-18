@@ -20,7 +20,8 @@ export function isDealsPagedSubTab(sub: string): sub is DealsPagedSubTab {
 export const DEALS_DEFAULT_MIN_SCORE = 4;
 export const DEALS_CACHE_KEY_PREFIX = 'cache:v7:deals';
 export const DEALS_BACKOFF_UNTIL_KEY = 'laly_deals_backoff_until_v1';
-export const RADAR_COUNTS_URL = 'https://lalyvip.com/deal/api/radar/counts';
+export const RADAR_COUNTS_URL = 'https://lalyvip.com/deal/api/v2/radar/counts';
+export const DEALS_V2_API_URL = 'https://lalyvip.com/deal/api/v2/deals';
 export const RADAR_COUNTS_CACHE_KEY = 'cache:v1:deals:counts';
 export const DEALS_PAGE_SIZE = 50;
 
@@ -54,26 +55,39 @@ export interface RawDeal {
   title?: string;
   title_zh?: string;
   title_en?: string;
+  display_title?: string;
   summary?: string;
   summary_zh?: string;
   summary_en?: string;
+  benefit_summary?: string;
+  display_summary?: string;
   vendor?: string;
+  vendor_or_subject?: string;
   credit?: string;
   expires_at?: string | null;
   link?: string;
+  target_url?: string;
+  source_url?: string;
   category?: string;
+  channel_category?: string;
   radar_pool?: string;
   radar_subcat?: string;
+  benefit_type?: string;
   score?: number;
+  rank_score?: number;
   risk?: string;
   warnings?: string[] | string | null;
   freebie?: boolean | number;
   status?: string;
   created_at?: string;
+  updated_at?: string | null;
   published_at?: string | null;
   ai_note?: string;
+  benefit_quote?: string;
+  display_badge?: string;
   source_name?: string;
   platform?: string;
+  source_platform?: string;
 }
 
 export interface SlimDealsPayload {
@@ -327,9 +341,9 @@ export function sortDealCards(cards: RadarCard[], sortMode: DealSortMode): Radar
 }
 
 function mapSortToServerParam(sort: DealSortMode): string {
-  if (sort === 'score') return 'score';
+  if (sort === 'score') return 'rank';
   if (sort === 'server') return '';
-  return 'newest';
+  return 'latest';
 }
 
 export function buildDealsPageUrl(
@@ -351,7 +365,7 @@ export function buildDealsPageUrl(
 ): string {
   const lang = opts.lang ?? 'zh';
   if (subTab === 'must_grab') {
-    return `https://lalyvip.com/deal/api/deals?must_grab=1&fields=compact&lang=${lang}${opts.cacheBust}`;
+    return `${DEALS_V2_API_URL}?pool=mustgrab&fields=compact&lang=${lang}${opts.cacheBust}`;
   }
   const pageSize = Math.max(1, Math.floor(opts.pageSize ?? opts.limit));
   const page = Math.max(
@@ -399,5 +413,5 @@ export function buildDealsPageUrl(
   }
   parts.push('fields=compact');
   parts.push(`lang=${lang}`);
-  return `https://lalyvip.com/deal/api/deals?${parts.join('&')}${opts.cacheBust}`;
+  return `${DEALS_V2_API_URL}?${parts.join('&')}${opts.cacheBust}`;
 }

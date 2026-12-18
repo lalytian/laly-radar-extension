@@ -1179,7 +1179,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       const res = await fetchDeals('clues', { forceRefresh: false, lang: 'zh' });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(fetchMock.mock.calls[0][0]).toBe(
-        `https://lalyvip.com/deal/api/deals?pool=clues&sort=newest&min_score=${DEALS_DEFAULT_MIN_SCORE}&page=1&page_size=50&limit=50&offset=0&fields=compact&lang=zh`
+        `https://lalyvip.com/deal/api/v2/deals?pool=clues&sort=latest&min_score=${DEALS_DEFAULT_MIN_SCORE}&page=1&page_size=50&limit=50&offset=0&fields=compact&lang=zh`
       );
       expect(fetchMock.mock.calls[0][1]?.cache).toBe('no-store');
       expect(res.cards[0].title).toBe('Fresh newest deal');
@@ -1237,7 +1237,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       const res = await fetchDeals('clues', { forceRefresh: true, lang: 'zh' });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(String(fetchMock.mock.calls[0][0])).toMatch(
-        /^https:\/\/lalyvip\.com\/deal\/api\/deals\?pool=clues&sort=newest&min_score=4&page=1&page_size=50&limit=50&offset=0&fields=compact&lang=zh&_t=\d+$/
+        /^https:\/\/lalyvip\.com\/deal\/api\/v2\/deals\?pool=clues&sort=latest&min_score=4&page=1&page_size=50&limit=50&offset=0&fields=compact&lang=zh&_t=\d+$/
       );
       expect(fetchMock.mock.calls[0][1]?.cache).toBe('no-store');
       expect(res.cards[0].title).toBe('Force refreshed deal');
@@ -1340,7 +1340,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
         existingTotalCount: firstPage.totalCount,
       });
       expect(String(fetchMock.mock.calls[0][0])).toBe(
-        'https://lalyvip.com/deal/api/deals?pool=clues&sort=newest&min_score=4&category=ai_credit&page=1&page_size=50&limit=50&offset=0&include_totals=0&fields=compact&lang=zh'
+        'https://lalyvip.com/deal/api/v2/deals?pool=clues&sort=latest&min_score=4&category=ai_credit&page=1&page_size=50&limit=50&offset=0&include_totals=0&fields=compact&lang=zh'
       );
       expect(filtered.totalCount).toBe(3350);
       expect(filtered.categoryChips).toEqual(firstPage.categoryChips);
@@ -1348,7 +1348,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
       // Pagination (offset > 0) always appends include_totals=0
       await fetchMoreDeals(firstPage, { lang: 'zh', category: 'ai_credit' });
       expect(String(fetchMock.mock.calls[1][0])).toBe(
-        'https://lalyvip.com/deal/api/deals?pool=clues&sort=newest&min_score=4&category=ai_credit&page=2&page_size=50&limit=50&offset=50&include_totals=0&fields=compact&lang=zh'
+        'https://lalyvip.com/deal/api/v2/deals?pool=clues&sort=latest&min_score=4&category=ai_credit&page=2&page_size=50&limit=50&offset=50&include_totals=0&fields=compact&lang=zh'
       );
 
       // HTTP 429 with Retry-After cools down locally without immediately hitting network on next attempt
@@ -1418,7 +1418,7 @@ describe('Tiered cache TTLs & stale deals revalidation', () => {
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('/deal/api/radar/counts')) {
+      if (url.includes('/deal/api/v2/radar/counts')) {
         return {
           ok: true,
           status: 200,
@@ -2613,7 +2613,7 @@ describe('Upgraded deals contract & public /deal/api/raw-pool adapter', () => {
         lang: 'zh',
       });
       expect(String(fetchMock.mock.calls[0][0])).toContain(
-        'sort=newest&min_score=4&freebie=1&q=claude&page=1&page_size=50&limit=50&offset=0'
+        'sort=latest&min_score=4&freebie=1&q=claude&page=1&page_size=50&limit=50&offset=0'
       );
       expect(cluesRes.rawPoolHits).toBe(345);
       expect(cluesRes.rawPoolTotal).toBe(65296);
