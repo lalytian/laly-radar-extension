@@ -110,11 +110,7 @@ export function slimDealsResponse(rawJson: unknown): SlimDealsPayload {
         d.freebie !== undefined
           ? d.freebie
           : V2_FREEBIE_BENEFIT_TYPES.has(String(d.benefit_type ?? '').trim().toLowerCase());
-      const aiNoteRaw = [d.benefit_quote ?? d.ai_note, d.display_badge]
-        .map((s) => trimCacheText(s, 300))
-        .filter(Boolean)
-        .filter((v, idx, arr) => arr.indexOf(v) === idx)
-        .join(' · ');
+      const displayBadge = trimCacheText(d.display_badge, 160);
       return {
         id: d.id,
         title,
@@ -140,7 +136,7 @@ export function slimDealsResponse(rawJson: unknown): SlimDealsPayload {
         status: d.status,
         created_at: d.created_at ?? d.updated_at ?? undefined,
         published_at: d.published_at,
-        ai_note: trimCacheText(aiNoteRaw, 600),
+        display_badge: displayBadge,
         source_name: d.source_name,
         platform: d.source_platform ?? d.platform,
       };
@@ -226,10 +222,10 @@ export function normalizeDealCard(
   }
 
   const detailBlocks: DetailBlock[] = [];
-  if (d.ai_note) {
+  if (d.display_badge) {
     detailBlocks.push({
-      label: lang === 'zh' ? 'AI 研判' : 'AI Note',
-      text: String(d.ai_note).trim(),
+      label: lang === 'zh' ? '核验状态' : 'Verification',
+      text: String(d.display_badge).trim(),
     });
   }
   if (d.source_name || d.platform) {
