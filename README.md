@@ -2,7 +2,7 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-[![Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-v1.2.1%20Live-285a40?logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/laly%E5%BF%AB%E8%AE%AF%E9%9B%B7%E8%BE%BE%E7%AB%99/pocnjohmlmkiikbecikcaffcdigeonjg)
+[![Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-v1.5.0-285a40?logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/laly%E5%BF%AB%E8%AE%AF%E9%9B%B7%E8%BE%BE%E7%AB%99/pocnjohmlmkiikbecikcaffcdigeonjg)
 [![MV3](https://img.shields.io/badge/Chrome-Manifest%20V3-285a40.svg)](./public/manifest.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Release](https://img.shields.io/github/v/release/lalytian/laly-radar-extension?color=285a40)](https://github.com/lalytian/laly-radar-extension/releases/latest)
@@ -10,6 +10,8 @@
 ![Laly Radar Side Panel](./docs/screenshots/promo-marquee-1400x560.png)
 
 **Laly Radar** is an open-source Chrome / Chromium **Manifest V3 Side Panel** extension built with **React 19, TypeScript 5.8, Vite 6, Zustand 5, and Tailwind CSS v4**. Paired with the web portal at [lalyvip.com](https://lalyvip.com), it combines real-time AI industry intelligence, model benchmark & pricing radar, bilingual reading translation, network diagnostics, and browser workspace tools in a single lightweight side panel.
+
+> **Open-Source Core & Full Releases**: The `main` branch hosts the MIT-licensed open-source core (`v1.2.0`). For the latest full packaged release (**`v1.5.0`**, including per-device Privacy Vault Lock, 2FA/OTA unlock, unified `我的 → 设置与权限`, local/cloud bookmarks & tab stash split, domain lookup, and enhanced bilingual translation), download directly from [**GitHub Releases**](https://github.com/lalytian/laly-radar-extension/releases/latest), [**lalyvip.com/plugin/install**](https://lalyvip.com/plugin/install), or the [**Chrome Web Store**](https://chromewebstore.google.com/detail/laly%E5%BF%AB%E8%AE%AF%E9%9B%B7%E8%BE%BE%E7%AB%99/pocnjohmlmkiikbecikcaffcdigeonjg).
 
 > **Local-first & least-privilege by design**: Core workspaces (bookmarks, tab stash, native Tab Groups memory freezer, offline QR tools, in-memory RFC 6238 TOTP calculator, multi-currency subscription ledger, and local Markdown notes) run without sign-in. Sensitive Chrome APIs (`bookmarks`, `favicon`, `tabs`, `tabGroups`, `notifications`) and webpage translation host access use `optional_permissions` / `optional_host_permissions` and are requested strictly on demand. Optional cloud sync connects to [lalyvip.com](https://lalyvip.com) via **OAuth 2.0 PKCE**.
 
